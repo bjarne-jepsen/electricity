@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ShiftRecommendation, ShiftStartOption } from '../domain/types';
   import { inferApplianceKind } from '../domain/devices/kind';
-  import { canStartNow } from '../domain/house';
+  import { canStartNow } from '../domain/appliances';
   import { TIER_LIMITS, tierForPrice, type PriceTier } from '../domain/horizon';
   import { FIFTEEN_MIN_MS, HOUR_MS, formatLocalTime, formatRelativeDay, getCopenhagenParts } from '../domain/pricing/time';
   import ApplianceArt from './ApplianceArt.svelte';

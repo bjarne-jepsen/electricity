@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ShiftRecommendation } from '../domain/types';
-  import { suggestedStartMs } from '../domain/house';
+  import { suggestedStartMs } from '../domain/appliances';
   import { HOUR_MS } from '../domain/pricing/time';
   import RunPlanner from './RunPlanner.svelte';
   import { restWhenHidden } from './inView';

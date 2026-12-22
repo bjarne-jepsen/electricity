@@ -37,12 +37,12 @@ export function suggestedStartMs(rec: ShiftRecommendation): number {
   return canStartNow(rec) ? rec.startOptions[0].startUtcMs : rec.cheapestWindowStartUtcMs;
 }
 
-export interface RoomInput {
+export interface TileInput {
   id: string;
   cost: number;
 }
 
-export interface Room {
+export interface Tile {
   id: string;
   x: number;
   y: number;
@@ -50,84 +50,84 @@ export interface Room {
   height: number;
 }
 
-export interface HouseLayout {
+export interface BentoLayout {
   height: number;
-  rooms: Room[];
+  tiles: Tile[];
 }
 
-/** Rooms never get smaller than this share, so cheap devices can still be read and tapped */
-const MIN_ROOM_SHARE = 0.08;
-const MIN_FLOOR_HEIGHT = 92;
-const MIN_ROOM_WIDTH = 104;
-const IDEAL_ROOM_RATIO = 1.35;
+/** Tiles never get smaller than this share, so cheap devices can still be read and tapped */
+const MIN_TILE_SHARE = 0.08;
+const MIN_ROW_HEIGHT = 100;
+const MIN_TILE_WIDTH = 104;
+const IDEAL_TILE_RATIO = 1.35;
 const MAX_GROWTH = 1.7;
 
 /**
- * Divides a house into floors and rooms, where a room's area follows the device's cost.
- * Rooms keep the order they come in: left to right, top floor first.
+ * Divides a bento grid into rows and tiles, where a tile's area follows the device's cost.
+ * Tiles keep the order they come in: left to right, top row first.
  */
-export function layoutHouse(inputs: RoomInput[], width: number, baseHeight: number): HouseLayout {
+export function layoutBento(inputs: TileInput[], width: number, baseHeight: number): BentoLayout {
   const n = inputs.length;
-  if (n === 0 || width <= 0) return { height: baseHeight, rooms: [] };
+  if (n === 0 || width <= 0) return { height: baseHeight, tiles: [] };
 
   const costSum = inputs.reduce((sum, r) => sum + Math.max(0, r.cost), 0);
-  const weights = inputs.map((r) => (costSum > 0 ? Math.max(r.cost / costSum, MIN_ROOM_SHARE) : 1));
+  const weights = inputs.map((r) => (costSum > 0 ? Math.max(r.cost / costSum, MIN_TILE_SHARE) : 1));
   const weightSum = weights.reduce((a, b) => a + b, 0);
 
-  const buildFloors = (splits: number) => {
-    const floors: { first: number; last: number; weight: number }[] = [];
+  const buildRows = (splits: number) => {
+    const rows: { first: number; last: number; weight: number }[] = [];
     let first = 0;
     for (let i = 0; i < n; i++) {
       const endsHere = i === n - 1 || (splits & (1 << i)) !== 0;
       if (!endsHere) continue;
       const weight = weights.slice(first, i + 1).reduce((a, b) => a + b, 0);
-      floors.push({ first, last: i, weight });
+      rows.push({ first, last: i, weight });
       first = i + 1;
     }
-    return floors;
+    return rows;
   };
 
-  // The house grows taller when its lowest floor would otherwise be too low to read
-  const heightFor = (floors: { weight: number }[]) => {
-    const lowestFloor = Math.min(...floors.map((f) => (f.weight / weightSum) * baseHeight));
-    return baseHeight * Math.min(MAX_GROWTH, Math.max(1, MIN_FLOOR_HEIGHT / lowestFloor));
+  // The grid grows taller when its lowest row would otherwise be too low to read
+  const heightFor = (rows: { weight: number }[]) => {
+    const lowestRow = Math.min(...rows.map((f) => (f.weight / weightSum) * baseHeight));
+    return baseHeight * Math.min(MAX_GROWTH, Math.max(1, MIN_ROW_HEIGHT / lowestRow));
   };
 
-  // A house has few rooms, so every way of splitting them into floors can be tried
-  let best = buildFloors(0);
+  // There are few tiles, so every way of splitting them into rows can be tried
+  let best = buildRows(0);
   let bestScore = Infinity;
   for (let splits = 0; splits < 1 << (n - 1); splits++) {
-    const floors = buildFloors(splits);
-    const houseHeight = heightFor(floors);
-    let score = (houseHeight / baseHeight - 1) * n;
-    for (const floor of floors) {
-      const floorHeight = (floor.weight / weightSum) * houseHeight;
-      score += Math.max(0, MIN_FLOOR_HEIGHT - floorHeight) / 5;
-      for (let i = floor.first; i <= floor.last; i++) {
-        const roomWidth = (weights[i] / floor.weight) * width;
-        score += Math.abs(Math.log(roomWidth / floorHeight / IDEAL_ROOM_RATIO));
-        score += Math.max(0, MIN_ROOM_WIDTH - roomWidth) / 5;
+    const rows = buildRows(splits);
+    const gridHeight = heightFor(rows);
+    let score = (gridHeight / baseHeight - 1) * n;
+    for (const row of rows) {
+      const rowHeight = (row.weight / weightSum) * gridHeight;
+      score += Math.max(0, MIN_ROW_HEIGHT - rowHeight) / 5;
+      for (let i = row.first; i <= row.last; i++) {
+        const tileWidth = (weights[i] / row.weight) * width;
+        score += Math.abs(Math.log(tileWidth / rowHeight / IDEAL_TILE_RATIO));
+        score += Math.max(0, MIN_TILE_WIDTH - tileWidth) / 5;
       }
     }
     if (score < bestScore) {
       bestScore = score;
-      best = floors;
+      best = rows;
     }
   }
 
   const height = heightFor(best);
 
-  const rooms: Room[] = [];
+  const tiles: Tile[] = [];
   let y = 0;
-  for (const floor of best) {
-    const floorHeight = (floor.weight / weightSum) * height;
+  for (const row of best) {
+    const rowHeight = (row.weight / weightSum) * height;
     let x = 0;
-    for (let i = floor.first; i <= floor.last; i++) {
-      const roomWidth = (weights[i] / floor.weight) * width;
-      rooms.push({ id: inputs[i].id, x, y, width: roomWidth, height: floorHeight });
-      x += roomWidth;
+    for (let i = row.first; i <= row.last; i++) {
+      const tileWidth = (weights[i] / row.weight) * width;
+      tiles.push({ id: inputs[i].id, x, y, width: tileWidth, height: rowHeight });
+      x += tileWidth;
     }
-    y += floorHeight;
+    y += rowHeight;
   }
-  return { height, rooms };
+  return { height, tiles };
 }

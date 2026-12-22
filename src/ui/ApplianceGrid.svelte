@@ -4,7 +4,7 @@
   import type { Device, DevicePeriodEstimate, PeriodCostSummary, ShiftRecommendation } from '../domain/types';
   import { inferApplianceKind, type ApplianceKind } from '../domain/devices/kind';
   import { getCycleTotalKwh } from '../domain/devices/profiles';
-  import { canStartNow, estimatePowerNow, layoutHouse } from '../domain/house';
+  import { canStartNow, estimatePowerNow, layoutBento } from '../domain/appliances';
   import type { PriceTier } from '../domain/horizon';
   import { formatLocalTime } from '../domain/pricing/time';
   import ApplianceArt from './ApplianceArt.svelte';
@@ -46,13 +46,12 @@
     { days: 30, label: '30 dage' },
     { days: 365, label: '1 år' },
   ];
-  const MAX_ROOMS = 8;
+  const MAX_TILES = 8;
   const REST_ID = 'rest';
-  const WALL = 4;
-  const ROOF_HEIGHT = 124;
-  const BASE_HEIGHT = 372;
+  const GAP = 8;
+  const BASE_HEIGHT = 384;
 
-  interface RoomView {
+  interface TileView {
     id: string;
     name: string;
     kind: ApplianceKind;
@@ -72,8 +71,8 @@
   let rows = $derived(summary.byDevice);
   let power = $derived(new Map(devices.map((d) => [d.id, estimatePowerNow(d, nowUtcMs)])));
 
-  // The dearest devices get a room each. In a full house, the cheapest share one.
-  let mainRows = $derived(rows.length > MAX_ROOMS ? rows.slice(0, MAX_ROOMS - 1) : rows);
+  // The dearest devices get a tile each. When there are many, the cheapest share one.
+  let mainRows = $derived(rows.length > MAX_TILES ? rows.slice(0, MAX_TILES - 1) : rows);
   let restRows = $derived(rows.slice(mainRows.length));
 
   const sum = (list: DevicePeriodEstimate[], key: 'estimatedCostInclVatDkk' | 'smartSavingDkk' | 'estimatedKwh') =>
@@ -92,7 +91,7 @@
   }
 
   let views = $derived.by(() => {
-    const list: RoomView[] = mainRows.map((row) => ({
+    const list: TileView[] = mainRows.map((row) => ({
       id: row.deviceId,
       name: row.deviceName,
       kind: inferApplianceKind(row.deviceName),
@@ -120,9 +119,9 @@
   });
 
   let layout = $derived(
-    layoutHouse(views.map((v) => ({ id: v.id, cost: v.cost })), width - WALL, BASE_HEIGHT),
+    layoutBento(views.map((v) => ({ id: v.id, cost: v.cost })), width + GAP, BASE_HEIGHT),
   );
-  let roomById = $derived(new Map(layout.rooms.map((r) => [r.id, r])));
+  let tileById = $derived(new Map(layout.tiles.map((r) => [r.id, r])));
 
   let selected = $derived(views.find((v) => v.id === selectedId) ?? views[0] ?? null);
   let selectedDevice = $derived(selected ? deviceById.get(selected.id) : undefined);
@@ -171,105 +170,89 @@
   {#if views.length === 0}
     <div class="card mt-5 flex flex-col items-start gap-4 p-5">
       <p class="text-sm" style="color: var(--color-ink-muted);">
-        Huset er tomt. Tilføj et apparat, eller slå et til, så får det sit eget rum her, og du kan se, hvad det koster.
+        Du har ingen aktive apparater. Tilføj et, eller slå et til, så kan du se her, hvad det koster.
       </p>
       <button type="button" class="btn-primary px-4 py-2 text-sm" onclick={() => onEditDevice(null)}>Tilføj apparat</button>
     </div>
   {:else}
     <div class="layout">
-      <div class="house" bind:clientWidth={width} style="--tier: var(--color-{tier}-bar);">
-        <!-- The cable from the grid. It has the colour of the price right now -->
-        <svg class="cable" width={width + 40} height="60" viewBox="-40 0 {width + 40} 60" aria-hidden="true">
-          <path d="M -40 6 Q {width * 0.05} 44, {width * 0.2} 45" class="wire" />
-          <path d="M -40 6 Q {width * 0.05} 44, {width * 0.2} 45" class="current" pathLength="100" />
-          <path d="M {width * 0.2} 43 V 60" class="mast" />
-          <circle cx={width * 0.2} cy="45" r="4" class="insulator" />
-        </svg>
-
-        <div class="roof" style="height: {ROOF_HEIGHT}px;">
-          <svg width="100%" height={ROOF_HEIGHT} viewBox="0 0 {width} {ROOF_HEIGHT}" preserveAspectRatio="none" aria-hidden="true">
-            <path
-              d="M 2 {ROOF_HEIGHT} L {width * 0.13} 5 Q {width * 0.14} 0, {width * 0.16} 0 H {width * 0.84} Q {width * 0.86} 0, {width * 0.87} 5 L {width - 2} {ROOF_HEIGHT} Z"
-              fill="var(--color-turbine)"
-            />
-          </svg>
-          <div class="roof-text">
-            <p class="text-sm">Hele huset {ARIA_PERIOD[days]}</p>
-            <p class="display-num roof-total">{fmtDkkShort(total.current)}</p>
+      <div class="overview" style="--tier: var(--color-{tier}-bar);">
+        <div class="total">
+          <p class="display-num total-cost">{fmtDkkShort(total.current)}</p>
+          <p class="text-sm leading-snug" style="color: var(--color-ink-muted);">
+            i alt {ARIA_PERIOD[days]}
             {#if summary.smartTimingSavingDkk >= 0.05}
-              <p class="roof-saving">
-                <span class="hatch" aria-hidden="true"></span>
-                {fmtDkkShort(summary.smartTimingSavingDkk)} kan spares med timing
-              </p>
+              <strong class="total-saving">{fmtDkkShort(summary.smartTimingSavingDkk)} kan spares</strong>
             {/if}
-          </div>
+          </p>
         </div>
 
-        <div class="rooms" style="height: {layout.height + WALL}px;">
+        <div class="tiles" bind:clientWidth={width} style="height: {layout.height - GAP}px;">
           {#each views as view (view.id)}
-            {@const room = roomById.get(view.id)}
-            {#if room}
+            {@const tile = tileById.get(view.id)}
+            {#if tile}
               {@const isSelected = selected?.id === view.id}
-              {@const isLit = view.isOn || view.canStart}
-              {@const roomy = room.height >= 128}
+              {@const isLive = view.isOn || view.canStart}
+              {@const spacious = tile.height >= 136}
               {@const savingShare = view.cost > 0 ? Math.min(1, view.saving / view.cost) : 0}
-              {@const artSize = Math.min(room.height - (roomy ? 54 : room.height < 110 ? 48 : 70), room.width * 0.4, 120)}
-              {@const bestTime = roomy ? null : recommendations.get(view.id)?.cheapestWindowStartUtcMs}
+              {@const oneLine = tile.height < 114}
+              <!-- In narrow tiles the drawing sits below the text, not beside it -->
+              {@const textHeight = tile.width >= 200 ? 24 : spacious ? 86 : oneLine ? 42 : 58}
+              {@const artSize = Math.min(tile.height - GAP - 20 - textHeight, tile.width * 0.4, 96)}
+              {@const bestTime = spacious ? undefined : recommendations.get(view.id)?.cheapestWindowStartUtcMs}
               <button
                 type="button"
-                class="room"
-                class:lit={isLit}
+                class="tile"
                 class:selected={isSelected}
                 aria-pressed={isSelected}
                 aria-label="{view.name}: {fmtDkk(view.cost)} {ARIA_PERIOD[days]}{view.isOn ? ', bruger strøm nu' : ''}"
-                style="left: {room.x + WALL}px; top: {room.y}px; width: {room.width - WALL}px; height: {room.height - WALL + (room.y + room.height >= layout.height - 0.5 ? WALL : 0)}px;"
+                style="left: {tile.x}px; top: {tile.y}px; width: {tile.width - GAP}px; height: {tile.height - GAP}px;"
                 onclick={() => (selectedId = view.id)}
               >
                 {#if savingShare > 0.01}
                   <span class="saving" style="height: {(savingShare * 100).toFixed(1)}%;"></span>
                 {/if}
-                <span class="room-name" class:one-line={room.height < 110}>{view.name}</span>
-                <span class="display-num room-cost" class:large={roomy && room.width >= 150}>{fmtDkkShort(view.cost)}</span>
-                {#if roomy}
-                  <span class="room-note" class:good={view.canStart}>{view.note}</span>
+                {#if isLive}
+                  <span class="live"></span>
                 {/if}
-                {#if bestTime !== undefined && bestTime !== null}
-                  <span class="room-best">{#if view.canStart}Start<br />bare nu{:else}Billigst<br />{formatLocalTime(bestTime)}{/if}</span>
+                <span class="tile-name" class:one-line={oneLine} class:beside-live={isLive}>{view.name}</span>
+                <span class="display-num tile-cost" class:large={spacious && tile.width >= 150}>{fmtDkkShort(view.cost)}</span>
+                {#if spacious}
+                  <span class="tile-note" class:good={recommendations.has(view.id)}>{view.note}</span>
                 {/if}
-                <span class="room-art">
+                {#if bestTime !== undefined}
+                  <span class="tile-best">{#if view.canStart}Start<br />bare nu{:else}Billigst<br />{formatLocalTime(bestTime)}{/if}</span>
+                {/if}
+                <span class="tile-art">
                   <ApplianceArt
                     kind={view.kind}
                     size={artSize}
-                    running={isLit || isSelected}
-                    glow={isLit ? 'var(--tier)' : undefined}
+                    running={isLive || isSelected}
+                    glow={isLive ? 'var(--tier)' : undefined}
                   />
                 </span>
               </button>
             {/if}
           {/each}
         </div>
-        <div class="ground" aria-hidden="true"></div>
+
+        <ul class="legend">
+          <li><span class="live-key" aria-hidden="true"></span>Kører nu efter dine vaner, eller kan bare startes nu</li>
+          <li><span class="saving-key" aria-hidden="true"></span>Kan spares med timing</li>
+        </ul>
       </div>
 
       <div class="beside">
-        <p class="legend">
-          <span class="lamp" style="--tier: var(--color-{tier}-bar);" aria-hidden="true"></span>
-          <span>
-            Lys betyder, at apparatet kører efter dine vaner, eller at du bare kan starte det nu. Huset bruger ca.
-            <strong>{fmtWatts(wattsNow)}</strong>{#if priceNow !== null}{' '}eller <strong>{fmtDkk((wattsNow / 1000) * priceNow)}</strong> i timen{/if}.
-          </span>
-        </p>
-
         {#if selected}
           <div class="card detail" aria-live="polite">
             <div class="flex items-start justify-between gap-3">
               <h3 class="text-lg font-semibold leading-snug tracking-tight">{selected.name}</h3>
-              <span class="display-num text-2xl font-bold leading-none">{fmtDkkShort(selected.cost)}</span>
+              <span class="display-num shrink-0 whitespace-nowrap text-2xl font-bold leading-tight">{fmtDkkShort(selected.cost)}</span>
             </div>
 
             <dl class="facts">
               <div>
-                <dt>Del af huset</dt>
+                <dt>Andel</dt>
                 <dd>{fmtPercent(shareOf(selected.cost))}</dd>
               </div>
               <div>
@@ -310,7 +293,7 @@
         {/if}
 
         <p class="text-xs" style="color: var(--color-ink-muted);">
-          Jo større rum, jo højere udgift. De mindste rum er tegnet lidt for store, så de kan læses. Beregnet ud fra {basisText}, i snit
+          Lige nu bruger dine apparater ca. {fmtWatts(wattsNow)}{#if priceNow !== null}{' '}eller {fmtDkk((wattsNow / 1000) * priceNow)} i timen{/if}. Jo større felt, jo højere udgift. De mindste felter er tegnet lidt for store, så de kan læses. Beregnet ud fra {basisText}, i snit
           <span class="num">{fmtDkkPerKwh(summary.averagePriceInclVatDkkPerKwh)}</span>.
         </p>
       </div>
@@ -350,115 +333,50 @@
   .layout {
     display: grid;
     gap: 1.25rem;
+    margin-top: 1.25rem;
   }
 
-  .house {
-    position: relative;
+  .overview {
     min-width: 0;
-    padding-top: 60px;
   }
 
-  .cable {
-    position: absolute;
-    top: 0;
-    left: -40px;
-    fill: none;
-    pointer-events: none;
-  }
-
-  .wire {
-    stroke: var(--color-turbine-mid);
-    stroke-width: 2;
-  }
-
-  .current {
-    stroke: var(--tier);
-    stroke-width: 4;
-    stroke-linecap: round;
-    stroke-dasharray: 7 18;
-    animation: flow 1.6s linear infinite;
-    transition: stroke 400ms ease;
-  }
-
-  .mast {
-    stroke: var(--color-turbine);
-    stroke-width: 4;
-  }
-
-  .insulator {
-    fill: var(--tier);
-  }
-
-  @keyframes flow {
-    from { stroke-dashoffset: 25; }
-    to { stroke-dashoffset: 0; }
-  }
-
-  .roof {
-    position: relative;
-  }
-
-  .roof svg {
-    display: block;
-  }
-
-  .roof-text {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    color: var(--color-action-ink);
-    text-align: center;
-  }
-
-  .roof-total {
-    font-size: 2.75rem;
-    font-weight: 700;
-    line-height: 1.05;
-  }
-
-  .roof-saving {
+  .total {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 0.8125rem;
+    gap: 0.875rem;
+    margin-bottom: 1rem;
     font-variant-numeric: tabular-nums;
   }
 
-  .hatch,
-  .saving {
-    background-image: repeating-linear-gradient(
-      135deg,
-      var(--color-cheap-bar) 0 2px,
-      transparent 2px 7px
-    );
+  .total-cost {
+    font-size: 2.75rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--color-ink);
   }
 
-  .hatch {
-    width: 14px;
-    height: 14px;
-    border: 1.5px solid var(--color-cheap-bar);
-    border-radius: 3px;
+  .total-saving {
+    display: block;
+    font-weight: 600;
+    color: var(--color-cheap);
   }
 
-  .rooms {
+  .tiles {
     position: relative;
-    background-color: var(--color-turbine);
   }
 
-  .room {
+  .tile {
     position: absolute;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    padding: 9px 10px;
+    padding: 10px 12px;
     overflow: hidden;
+    border: 1px solid var(--border-hairline);
+    border-radius: 16px;
     text-align: left;
-    --room: var(--color-surface-inset);
-    background-color: var(--room);
+    background-color: var(--color-surface);
     color: var(--color-ink);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -467,69 +385,56 @@
       top 500ms var(--ease-primary),
       width 500ms var(--ease-primary),
       height 500ms var(--ease-primary),
-      background-color 300ms ease;
+      border-color 180ms ease;
   }
 
-  /* A lit room: light falls from the ceiling, in the colour of the price right now */
-  .room::before {
+  .tile.selected {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+  }
+
+  /* The device is in use, or may as well start. The colour is the price level right now */
+  .live,
+  .live-key {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background-color: var(--tier);
+  }
+
+  .live {
+    position: absolute;
+    top: 13px;
+    right: 12px;
+  }
+
+  .live::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: radial-gradient(120% 110% at 72% 0%, color-mix(in srgb, var(--tier) 42%, transparent), transparent 78%);
-    opacity: 0;
-    transition: opacity 400ms ease;
-  }
-
-  .room.lit {
-    --room: var(--color-surface);
-  }
-
-  .room.lit::before {
-    opacity: 1;
-  }
-
-  .room.selected::after {
-    content: '';
-    position: absolute;
-    inset: 3px;
-    border: 2.5px solid var(--color-ink);
-    border-radius: 4px;
-    pointer-events: none;
-  }
-
-  .room:focus-visible {
-    z-index: 1;
-    outline-offset: -5px;
+    border-radius: 50%;
+    background-color: var(--tier);
+    animation: pulseBeacon 2.8s ease-out infinite;
   }
 
   .saving {
     position: absolute;
     inset: auto 0 0;
-    border-top: 1.5px solid var(--color-cheap-bar);
-    opacity: 0.5;
+    border-top: 1px solid var(--color-cheap-border);
+    background-color: var(--color-cheap-bg);
     transition: height 500ms var(--ease-primary);
   }
 
-  .room-name,
-  .room-cost,
-  .room-note {
+  .tile-name,
+  .tile-cost,
+  .tile-note {
     position: relative;
   }
 
-  /* Keeps text clear of the hatching behind it */
-  .room-name,
-  .room-cost,
-  .room-note,
-  .room-best {
-    text-shadow:
-      0 0 3px var(--room), 0 0 3px var(--room), 0 0 3px var(--room),
-      0 0 5px var(--room), 0 0 5px var(--room), 0 0 5px var(--room);
-  }
-
-  .room-best {
+  .tile-best {
     position: absolute;
-    left: 10px;
-    bottom: 7px;
+    left: 12px;
+    bottom: 9px;
     font-size: 0.75rem;
     font-weight: 600;
     line-height: 1.25;
@@ -537,7 +442,11 @@
     color: var(--color-cheap);
   }
 
-  .room-name {
+  .tile-name.beside-live {
+    padding-right: 14px;
+  }
+
+  .tile-name {
     font-size: 0.8125rem;
     font-weight: 500;
     line-height: 1.2;
@@ -550,12 +459,12 @@
     overflow: hidden;
   }
 
-  .room-name.one-line {
+  .tile-name.one-line {
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
 
-  .room-cost {
+  .tile-cost {
     margin-top: 2px;
     font-size: 1.25rem;
     font-weight: 700;
@@ -563,32 +472,26 @@
     white-space: nowrap;
   }
 
-  .room-cost.large {
+  .tile-cost.large {
     font-size: 1.75rem;
   }
 
-  .room-note {
+  .tile-note {
     margin-top: 3px;
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
     color: var(--color-ink-muted);
   }
 
-  .room-note.good {
+  .tile-note.good {
     font-weight: 600;
     color: var(--color-cheap);
   }
 
-  .room-art {
+  .tile-art {
     position: absolute;
-    right: 9px;
-    bottom: 0;
-  }
-
-  .ground {
-    height: 4px;
-    margin-inline: -1rem;
-    background-color: var(--color-turbine);
+    right: 12px;
+    bottom: 10px;
   }
 
   .beside {
@@ -598,26 +501,26 @@
   }
 
   .legend {
-    display: flex;
-    gap: 10px;
-    font-size: 0.875rem;
+    display: grid;
+    gap: 0.375rem;
+    margin-top: 0.875rem;
+    font-size: 0.8125rem;
     color: var(--color-ink-muted);
   }
 
-  .legend strong {
-    color: var(--color-ink);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+  .legend li {
+    display: grid;
+    grid-template-columns: 12px 1fr;
+    align-items: center;
+    gap: 0.5rem;
   }
 
-  .lamp {
-    flex-shrink: 0;
-    width: 14px;
-    height: 14px;
-    margin-top: 4px;
-    border: 2px solid var(--color-turbine);
+  .saving-key {
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--color-cheap-border);
     border-radius: 3px;
-    background-color: var(--tier);
+    background-color: var(--color-cheap-bg);
   }
 
   .detail {
@@ -684,10 +587,6 @@
 
     .beside {
       padding-top: 60px;
-    }
-
-    .ground {
-      margin-inline: 0;
     }
   }
 </style>
