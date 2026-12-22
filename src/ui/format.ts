@@ -35,3 +35,20 @@ export function fmtKwh(value: number): string {
 export function fmtWatts(value: number): string {
   return `${intFmt.format(value)} W`;
 }
+
+/** Whole kroner from 100 kr. and up, where the øre only add noise */
+export function fmtDkkShort(value: number): string {
+  return `${Math.abs(value) >= 100 ? intFmt.format(value) : dkkFmt.format(value)} kr.`;
+}
+
+export function fmtPercent(share: number): string {
+  return `${intFmt.format(share * 100)} %`;
+}
+
+export function fmtDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} ${h === 1 ? 'time' : 'timer'}`;
+  return `${h} t ${m} min`;
+}

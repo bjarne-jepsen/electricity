@@ -57,6 +57,12 @@
   --color-turbine-far: #aeb5bf;
   --color-horizon: rgba(19, 22, 25, 0.10);
 
+  /* What a price is made of: power, transport, tax, VAT. Tested for colour blindness in this order */
+  --color-part-1: #257de0;
+  --color-part-2: #f47230;
+  --color-part-3: #00b894;
+  --color-part-4: #f2a600;
+
   /* Depth & Geometry */
   --border-hairline: rgba(19, 22, 25, 0.08);
   --border-strong: rgba(19, 22, 25, 0.16);
@@ -117,6 +123,11 @@
   --color-peak-bg: rgba(248, 113, 113, 0.14);
   --color-peak-glow: rgba(248, 113, 113, 0.20);
   --color-peak-border: rgba(248, 113, 113, 0.32);
+
+  --color-part-1: #338ced;
+  --color-part-2: #e76624;
+  --color-part-3: #00a888;
+  --color-part-4: #d28e05;
 
   --color-turbine: #e6ebf2;
   --color-turbine-mid: #8c97a8;
@@ -476,6 +487,11 @@ section[id] {
   transform-box: fill-box;
   transform-origin: center;
   animation: heatShimmer 2.4s ease-in-out infinite;
+}
+
+/* Set by restWhenHidden, to save battery while a widget is scrolled out of view */
+[data-resting] * {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -33,6 +33,8 @@
   ];
 
   let activeTab = $state<TabId>('overview');
+  /** Device to open in the form when switching to the device tab. Null opens an empty form */
+  let deviceToEdit = $state<string | null | undefined>(undefined);
   let theme = $state<ThemeMode>('light');
   let config = $state<HouseholdTariffConfig>({ ...DEFAULT_HOUSEHOLD_CONFIG });
   let devices = $state<Device[]>([]);
@@ -154,9 +156,15 @@
   });
 
   async function openTab(id: TabId) {
+    deviceToEdit = undefined;
     activeTab = id;
     await tick();
     window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function editDevice(id: string | null) {
+    deviceToEdit = id;
+    activeTab = 'devices';
   }
 
   async function handleSaveConfig(next: HouseholdTariffConfig) {
@@ -170,7 +178,8 @@
   }
 
   async function handleSaveDevice(device: Device) {
-    await saveDevice(device);
+    // IndexedDB cannot store Svelte's reactive proxies, such as the load profile of an existing device
+    await saveDevice($state.snapshot(device));
     devices = await loadDevices();
   }
 
@@ -322,10 +331,10 @@
           <p class="mt-1 text-xs" style="color: var(--color-ink-muted);">Forbinder til Energi Data Service ({config.priceArea})</p>
         </div>
       {:else}
-        <OverviewTab slots={livePriceSlots} historicalSlots={allPriceSlots} {devices} {config} {nowUtcMs} warning={errorMsg} />
+        <OverviewTab slots={livePriceSlots} historicalSlots={allPriceSlots} {devices} {config} {nowUtcMs} warning={errorMsg} onEditDevice={editDevice} />
       {/if}
     {:else if activeTab === 'devices'}
-      <DevicesTab {devices} onSave={handleSaveDevice} onDelete={handleDeleteDevice} />
+      <DevicesTab {devices} openFormFor={deviceToEdit} onSave={handleSaveDevice} onDelete={handleDeleteDevice} />
     {:else if activeTab === 'calibration'}
       <CalibrationTab {config} {devices} {gridTariffRecords} {energinetTariffRecords} />
     {:else}

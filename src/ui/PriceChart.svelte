@@ -1,30 +1,19 @@
 <script lang="ts">
-  import type { PriceSlot } from '../domain/types';
-  import { formatLocalDate, formatLocalTime, getCopenhagenParts } from '../domain/pricing/time';
-  import { tierForPrice } from '../domain/horizon';
-  import { fmtDkkPerKwh, fmtNumber2 } from './format';
-
-  interface HighlightedWindow {
-    label: string;
-    startUtcMs: number;
-    endUtcMs: number;
-  }
+  import type { Device, HouseholdTariffConfig, PriceSlot, ShiftableCycleDevice } from '../domain/types';
+  import { getCycleTotalKwh } from '../domain/devices/profiles';
+  import { formatLocalDate, formatLocalTime, formatRelativeDay, getCopenhagenParts } from '../domain/pricing/time';
+  import { TIER_LIMITS, tierForPrice, type PriceTier } from '../domain/horizon';
+  import { fmtDkk, fmtDkkPerKwh, fmtNumber2 } from './format';
 
   interface Props {
     slots: PriceSlot[];
+    devices: Device[];
+    config: HouseholdTariffConfig;
     nowUtcMs: number;
     cheapestHourUtcMs?: number | null;
-    highlightedWindow?: HighlightedWindow | null;
-    onClearHighlight?: () => void;
   }
 
-  let {
-    slots,
-    nowUtcMs,
-    cheapestHourUtcMs = null,
-    highlightedWindow = null,
-    onClearHighlight,
-  }: Props = $props();
+  let { slots, devices, config, nowUtcMs, cheapestHourUtcMs = null }: Props = $props();
 
   interface HourlyBar {
     hourStartUtcMs: number;
@@ -33,9 +22,13 @@
     localDate: string;
     dayHeading: string;
     totalInclVat: number;
-    spotInclVat: number;
-    gridInclVat: number;
-    otherInclVat: number;
+    /** Averages for the hour in kr./kWh. Everything but VAT is excl. VAT, so the parts add up to the total */
+    spot: number;
+    markup: number;
+    grid: number;
+    energinet: number;
+    tax: number;
+    vat: number;
     isNow: boolean;
     isPast: boolean;
     isCheapest: boolean;
@@ -58,10 +51,7 @@
     const bars: HourlyBar[] = [];
     for (const [hourStartUtcMs, list] of groups.entries()) {
       const n = list.length;
-      const avgTotal = list.reduce((a, b) => a + b.totalInclVatDkkPerKwh, 0) / n;
-      const avgSpot = list.reduce((a, b) => a + b.spotDkkPerKwh * (1 + b.vatRate), 0) / n;
-      const avgGrid = list.reduce((a, b) => a + b.gridTariffDkkPerKwh * (1 + b.vatRate), 0) / n;
-      const avgOther = avgTotal - avgSpot - avgGrid;
+      const avg = (pick: (s: PriceSlot) => number) => list.reduce((sum, s) => sum + pick(s), 0) / n;
       const p = getCopenhagenParts(hourStartUtcMs);
       const dayHeading =
         p.localDate === todayDate
@@ -78,10 +68,13 @@
         localHour: p.hour,
         localDate: p.localDate,
         dayHeading,
-        totalInclVat: avgTotal,
-        spotInclVat: avgSpot,
-        gridInclVat: avgGrid,
-        otherInclVat: avgOther,
+        totalInclVat: avg((s) => s.totalInclVatDkkPerKwh),
+        spot: avg((s) => s.spotDkkPerKwh),
+        markup: avg((s) => s.supplierMarkupDkkPerKwh),
+        grid: avg((s) => s.gridTariffDkkPerKwh),
+        energinet: avg((s) => s.systemTariffDkkPerKwh + s.transmissionTariffDkkPerKwh),
+        tax: avg((s) => s.electricityTaxDkkPerKwh),
+        vat: avg((s) => s.totalExclVatDkkPerKwh * s.vatRate),
         isNow: hourStartUtcMs === currentHourKey,
         isPast: hourStartUtcMs < currentHourKey,
         isCheapest: cheapestHourUtcMs !== null && hourStartUtcMs === cheapestHourUtcMs,
@@ -91,6 +84,13 @@
   });
 
   let selectedIdx = $state<number | null>(null);
+
+  const LEGEND: { tier: PriceTier; label: string }[] = [
+    { tier: 'cheap', label: `Billig, under ${fmtDkk(TIER_LIMITS.cheap)}` },
+    { tier: 'normal', label: 'Normal' },
+    { tier: 'expensive', label: `Dyr, over ${fmtDkk(TIER_LIMITS.normal)}` },
+    { tier: 'peak', label: `Spids, over ${fmtDkk(TIER_LIMITS.expensive)}` },
+  ];
 
   const LEFT_PAD = 42;
   const CHART_TOP = 24;
@@ -121,17 +121,41 @@
       : hourlyBars.find((b) => b.isNow) ?? hourlyBars[0] ?? null,
   );
 
-  let activeBreakdownPcts = $derived.by(() => {
-    if (!activeBar) return { spot: 34, grid: 33, other: 33 };
-    const s = Math.max(0, activeBar.spotInclVat);
-    const g = Math.max(0, activeBar.gridInclVat);
-    const o = Math.max(0, activeBar.otherInclVat);
-    const total = Math.max(0.05, s + g + o);
-    return {
-      spot: (s / total) * 100,
-      grid: (g / total) * 100,
-      other: (o / total) * 100,
-    };
+  let parts = $derived.by(() => {
+    if (!activeBar) return [];
+    const b = activeBar;
+    const operator = config.gridOperatorName.split(' ')[0];
+    const list = [
+      { name: 'Strøm', value: b.spot + b.markup, detail: `heraf ${fmtNumber2(b.markup)} til ${config.supplierName}` },
+      { name: 'Transport', value: b.grid + b.energinet, detail: `${operator} ${fmtNumber2(b.grid)}, Energinet ${fmtNumber2(b.energinet)}` },
+      { name: 'Elafgift', value: b.tax, detail: '' },
+      { name: 'Moms', value: b.vat, detail: '25 %' },
+    ];
+    const positiveSum = Math.max(0.01, list.reduce((sum, part) => sum + Math.max(0, part.value), 0));
+    return list.map((part, i) => ({
+      ...part,
+      share: Math.max(0, part.value) / positiveSum,
+      color: `var(--color-part-${i + 1})`,
+    }));
+  });
+
+  // The price in everyday terms
+  const KETTLE_KWH = 0.12;
+  const EV_KWH_PER_100_KM = 17;
+  const DEFAULT_DISHWASH_KWH = 0.95;
+
+  let everyday = $derived.by(() => {
+    if (!activeBar) return [];
+    const price = activeBar.totalInclVat;
+    const dishwasher = devices.find(
+      (d): d is ShiftableCycleDevice => d.category === 'shiftable' && d.name.toLowerCase().includes('opvask'),
+    );
+    const dishwashKwh = dishwasher ? getCycleTotalKwh(dishwasher.profileKwhPer15Min) : DEFAULT_DISHWASH_KWH;
+    return [
+      { label: 'Kande te', value: fmtDkk(price * KETTLE_KWH) },
+      { label: '1 opvask', value: fmtDkk(price * dishwashKwh) },
+      { label: '100 km elbil', value: fmtDkk(price * EV_KWH_PER_100_KM) },
+    ];
   });
 
   let contourPath = $derived.by(() => {
@@ -150,21 +174,6 @@
     return `${d} L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
   });
 
-  let highlightRect = $derived.by(() => {
-    if (!highlightedWindow || hourlyBars.length === 0) return null;
-    const firstHourMs = hourlyBars[0].hourStartUtcMs;
-    const lastHourEndMs = hourlyBars[hourlyBars.length - 1].hourStartUtcMs + 3600000;
-    const clampedStart = Math.max(firstHourMs, highlightedWindow.startUtcMs);
-    const clampedEnd = Math.min(lastHourEndMs, highlightedWindow.endUtcMs);
-    if (clampedEnd <= clampedStart) return null;
-
-    const startOffsetHours = (clampedStart - firstHourMs) / 3600000;
-    const durationHours = (clampedEnd - clampedStart) / 3600000;
-    const x = LEFT_PAD + startOffsetHours * BAR_STEP;
-    const width = Math.max(16, durationHours * BAR_STEP);
-    return { x, width };
-  });
-
   function priceToY(val: number): number {
     return CHART_TOP + CHART_HEIGHT - ((val - minPrice) / range) * CHART_HEIGHT;
   }
@@ -173,15 +182,10 @@
     return `var(--color-${tierForPrice(price)}-bar)`;
   }
 
-  function priceInkColor(price: number): string {
-    return `var(--color-${tierForPrice(price)})`;
-  }
-
   let scroller = $state<HTMLElement | null>(null);
 
-  // Bring the current hour, or the chosen device window, into view on narrow screens
+  // Bring the current hour, into view on narrow screens
   let focusX = $derived.by(() => {
-    if (highlightRect) return highlightRect.x;
     const nowIdx = hourlyBars.findIndex((b) => b.isNow);
     return nowIdx < 0 ? 0 : LEFT_PAD + nowIdx * BAR_STEP;
   });
@@ -193,86 +197,11 @@
 
 <section id="timepriser" class="card p-4 sm:p-7">
   {#if hourlyBars.length === 0}
-    <p class="eyebrow">Time for time</p>
-    <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Døgnets strømpris</h2>
+    <h2 class="text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Døgnets strømpris</h2>
     <p class="mt-2 text-sm" style="color: var(--color-ink-muted);">Ingen prisdata tilgængelig endnu.</p>
   {:else}
-    <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <p class="eyebrow">Time for time</p>
-        <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Døgnets strømpris</h2>
-        <p class="mt-1 text-xs" style="color: var(--color-ink-muted);">
-          Alt inkl. moms. Tryk på en time for at se opdelingen.
-        </p>
-      </div>
-
-      {#if activeBar}
-        <div
-          class="inset-tile w-full px-4 py-3 sm:w-auto sm:min-w-[235px] sm:text-right"
-        >
-          <div class="flex items-center gap-2 text-xs sm:justify-end">
-            <span class="num font-semibold" style="color: var(--color-ink);">
-              kl. {formatLocalTime(activeBar.hourStartUtcMs)} – {formatLocalTime(activeBar.hourStartUtcMs + 3600000)} - {formatLocalDate(activeBar.hourStartUtcMs)}
-            </span>
-            {#if activeBar.isNow}
-              <span
-                class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                style="background-color: var(--color-action); color: var(--color-action-ink);"
-              >
-                Check-in
-              </span>
-            {:else if activeBar.isCheapest}
-              <span
-                class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                style="background-color: var(--color-cheap-bg); color: var(--color-cheap);"
-              >
-                Billigst
-              </span>
-            {/if}
-          </div>
-          <div class="num mt-0.5 text-xl font-bold" style="color: {priceInkColor(activeBar.totalInclVat)};">
-            {fmtDkkPerKwh(activeBar.totalInclVat)}
-          </div>
-          <!-- Mini proportional stacked breakdown bar -->
-          <div class="mt-2 flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full">
-            <div style="width: {activeBreakdownPcts.spot.toFixed(1)}%; background-color: {barColor(activeBar.totalInclVat)};" class="h-full rounded-sm"></div>
-            <div style="width: {activeBreakdownPcts.grid.toFixed(1)}%; background-color: #6366f1;" class="h-full rounded-sm"></div>
-            <div style="width: {activeBreakdownPcts.other.toFixed(1)}%; background-color: #94a3b8;" class="h-full rounded-sm"></div>
-          </div>
-          <div class="num mt-1.5 flex flex-wrap gap-x-3 text-xs sm:justify-end" style="color: var(--color-ink-muted);">
-            <span>Strøm {fmtNumber2(activeBar.spotInclVat)}</span>
-            <span>Transport {fmtNumber2(activeBar.gridInclVat)}</span>
-            <span>Afgift {fmtNumber2(activeBar.otherInclVat)}</span>
-          </div>
-        </div>
-      {/if}
-    </div>
-
-    {#if highlightedWindow}
-      <div
-        class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs"
-        style="background-color: var(--color-cheap-bg); color: var(--color-cheap);"
-      >
-        <div class="flex items-center gap-2 font-medium">
-          <span class="h-2 w-2 rounded-full" style="background-color: var(--color-cheap-bar);"></span>
-          <span>
-            {highlightedWindow.label}: optimalt vindue kl.
-            <span class="num font-semibold">
-              {formatLocalTime(highlightedWindow.startUtcMs)} – {formatLocalTime(highlightedWindow.endUtcMs)}
-            </span>
-          </span>
-        </div>
-        {#if onClearHighlight}
-          <button
-            type="button"
-            onclick={onClearHighlight}
-            class="cursor-pointer font-semibold underline hover:opacity-80"
-          >
-            Fjern markering
-          </button>
-        {/if}
-      </div>
-    {/if}
+    <h2 class="text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Døgnets strømpris</h2>
+    <p class="mb-5 mt-1 text-sm" style="color: var(--color-ink-muted);">Tryk på en time, og se, hvad prisen består af.</p>
 
     <!-- Full bar size with sideways scroll on narrow screens; fits the card on wide ones -->
     <div bind:this={scroller} class="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
@@ -283,21 +212,6 @@
         role="img"
         aria-label="Søjlerepræsentation af strømprisen time for time inkl. moms"
       >
-        <!-- Highlighted device run window band -->
-        {#if highlightRect && highlightedWindow}
-          <rect
-            x={highlightRect.x - 2}
-            y={CHART_TOP - 8}
-            width={highlightRect.width + 4}
-            height={CHART_HEIGHT + 12}
-            rx="10"
-            fill="var(--color-cheap-bg)"
-            stroke="var(--color-cheap-bar)"
-            stroke-width="1.5"
-            stroke-dasharray="4 3"
-          />
-        {/if}
-
         <!-- Y-axis price reference lines -->
         {#each yTicks as tick}
           {@const ty = priceToY(tick)}
@@ -453,27 +367,132 @@
       </svg>
     </div>
 
-    <div
-      class="mt-4 flex flex-wrap items-center justify-between gap-3 pt-4 text-xs"
-      style="border-top: 1px solid var(--border-hairline); color: var(--color-ink-muted);"
-    >
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-        <span class="inline-flex items-center gap-1.5">
-          <span class="h-2.5 w-2.5 rounded-full" style="background-color: var(--color-cheap-bar);"></span> Billig (&lt; 1,20 kr.)
-        </span>
-        <span class="inline-flex items-center gap-1.5">
-          <span class="h-2.5 w-2.5 rounded-full" style="background-color: var(--color-normal-bar);"></span> Normal (1,20–2,20 kr.)
-        </span>
-        <span class="inline-flex items-center gap-1.5">
-          <span class="h-2.5 w-2.5 rounded-full" style="background-color: var(--color-expensive-bar);"></span> Dyr (2,20–3,20 kr.)
-        </span>
-        <span class="inline-flex items-center gap-1.5">
-          <span class="h-2.5 w-2.5 rounded-full" style="background-color: var(--color-peak-bar);"></span> Spids (&gt; 3,20 kr.)
-        </span>
+    <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs" style="color: var(--color-ink-muted);">
+      {#each LEGEND as item (item.tier)}
+        <li class="inline-flex items-center gap-1.5">
+          <span class="h-2.5 w-2.5 rounded-full" style="background-color: var(--color-{item.tier}-bar);"></span>
+          {item.label}
+        </li>
+      {/each}
+    </ul>
+
+    {#if activeBar}
+      <div class="readout" aria-live="polite">
+        <div class="flex items-end justify-between gap-3">
+          <p class="text-sm font-semibold leading-snug" style="font-variant-numeric: tabular-nums;">
+            {activeBar.isNow ? 'Lige nu' : formatRelativeDay(activeBar.hourStartUtcMs, nowUtcMs)}<br />
+            <span class="font-normal" style="color: var(--color-ink-muted);">
+              kl. {formatLocalTime(activeBar.hourStartUtcMs)}–{formatLocalTime(activeBar.hourStartUtcMs + 3600000)}, gennemsnit
+            </span>
+          </p>
+          <p class="display-num text-3xl font-bold leading-none" style="color: var(--color-{tierForPrice(activeBar.totalInclVat)});">
+            {fmtNumber2(activeBar.totalInclVat)}
+            <span class="text-sm font-medium" style="letter-spacing: 0; color: var(--color-ink-muted);">kr./kWh</span>
+          </p>
+        </div>
+
+        <div class="parts-bar" aria-hidden="true">
+          {#each parts as part (part.name)}
+            {#if part.share > 0}
+              <span style="flex-grow: {part.share.toFixed(4)}; background-color: {part.color};"></span>
+            {/if}
+          {/each}
+        </div>
+        <dl class="parts">
+          {#each parts as part (part.name)}
+            <div>
+              <dt>
+                <span class="swatch" style="background-color: {part.color};" aria-hidden="true"></span>
+                {part.name}
+                {#if part.detail}<small>{part.detail}</small>{/if}
+              </dt>
+              <dd>{fmtDkk(part.value)}</dd>
+            </div>
+          {/each}
+        </dl>
+
+        <p class="mt-5 text-sm font-semibold">Til den pris koster</p>
+        <dl class="everyday">
+          {#each everyday as item (item.label)}
+            <div>
+              <dt>{item.label}</dt>
+              <dd>{item.value}</dd>
+            </div>
+          {/each}
+        </dl>
       </div>
-      <span class="inline-flex items-center gap-1.5">
-        <span class="h-2.5 w-2.5 rounded-full" style="border: 2px solid var(--color-ink);"></span> Dit check-in
-      </span>
-    </div>
+    {/if}
   {/if}
 </section>
+
+<style>
+  .readout {
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-hairline);
+    color: var(--color-ink);
+  }
+
+  .parts-bar {
+    display: flex;
+    gap: 2px;
+    height: 20px;
+    margin-top: 1rem;
+    overflow: hidden;
+    border-radius: 4px;
+  }
+
+  .parts-bar span {
+    flex-basis: 0;
+    min-width: 2px;
+    transition: flex-grow 320ms var(--ease-primary);
+  }
+
+  .parts {
+    margin-top: 0.5rem;
+  }
+
+  .parts > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-block: 0.5rem;
+    border-bottom: 1px solid var(--border-hairline);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .parts dd,
+  .everyday dd {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .parts small {
+    margin-left: 0.375rem;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+  }
+
+  .swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 0.375rem;
+    border-radius: 3px;
+  }
+
+  .everyday {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 2rem;
+    margin-top: 0.375rem;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .everyday dt {
+    color: var(--color-ink-muted);
+  }
+</style>

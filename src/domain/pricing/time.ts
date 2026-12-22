@@ -78,6 +78,16 @@ export function formatLocalDateTime(utcMs: number): string {
   return `${String(p.day).padStart(2, '0')}/${String(p.month).padStart(2, '0')} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 }
 
+/** "i går", "i dag" or "i morgen", or the date when it is further away. */
+export function formatRelativeDay(utcMs: number, nowUtcMs: number): string {
+  const { localDate } = getCopenhagenParts(utcMs);
+  const dayOffsets: [number, string][] = [[0, 'i dag'], [1, 'i morgen'], [-1, 'i går']];
+  for (const [offset, label] of dayOffsets) {
+    if (localDate === getCopenhagenParts(nowUtcMs + offset * 24 * HOUR_MS).localDate) return label;
+  }
+  return formatLocalDate(utcMs);
+}
+
 /**
  * Converts a Europe/Copenhagen wall-clock date+hour into a UTC timestamp (first occurrence on DST fall-back).
  */
