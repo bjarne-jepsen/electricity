@@ -73,7 +73,8 @@ export function parseEloverblikCsv(csvText: string): MeterReading[] {
   const headerCols = lines[0].split(delimiter).map((c) => c.trim().replace(/^"|"$/g, '').toLowerCase());
 
   const fromIdx = headerCols.findIndex((h) => /fra|start|from|dato|tid/.test(h));
-  const toIdx = headerCols.findIndex((h) => /til|slut|end|to/.test(h));
+  // "to" must start a word, otherwise it also matches "fra_dato"
+  const toIdx = headerCols.findIndex((h) => /til|slut|end|(^|[^a-z])to/.test(h));
   const kwhIdx = headerCols.findIndex((h) => /mængde|kwh|forbrug|quantity|value/.test(h));
 
   const startCol = fromIdx >= 0 ? fromIdx : 0;

@@ -476,4 +476,19 @@ describe('Eloverblik CSV-import og regningsafstemning', () => {
     expect(report.costBreakdownDkk.vat).toBeCloseTo(excl * 0.25, 6);
     expect(report.calculatedVariableCostInclVatDkk).toBeCloseTo(excl * 1.25, 6);
   });
+
+  test('læser 15-minutters CSV som kvarter, ikke som hele timer', () => {
+    // Nat 02-05 med 0,050 kWh pr. kvarter = konstant 200 W
+    const csvLines = ['Fra_dato;Til_dato;Mængde'];
+    const stamp = (min: number) =>
+      `04-12-2026 ${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}:00`;
+    for (let min = 120; min < 300; min += 15) {
+      csvLines.push(`${stamp(min)};${stamp(min + 15)};0,050`);
+    }
+
+    const readings = parseEloverblikCsv(csvLines.join('\n'));
+    expect(readings).toHaveLength(12);
+    expect(readings.every((r) => r.durationMinutes === 15)).toBe(true);
+    expect(reconcileMeterData(readings, [], []).nightActualAvgWatts).toBeCloseTo(200, 3);
+  });
 });
