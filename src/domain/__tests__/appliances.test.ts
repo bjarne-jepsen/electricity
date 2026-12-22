@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Device, ShiftRecommendation } from '../types';
 import { inferApplianceKind } from '../devices/kind';
-import { estimatePowerNow, layoutHouse, suggestedStartMs } from '../house';
+import { estimatePowerNow, layoutBento, suggestedStartMs } from '../appliances';
 import { copenhagenWallClockToUtcMs } from '../pricing/time';
 
 const at = (hour: number, minute = 0) => copenhagenWallClockToUtcMs(2026, 12, 22, hour, minute);
@@ -52,35 +52,35 @@ describe('estimatePowerNow', () => {
   });
 });
 
-describe('layoutHouse', () => {
-  test('gives each room an area that matches its cost, and fills the house', () => {
+describe('layoutBento', () => {
+  test('gives each tile an area that matches its cost, and fills the grid', () => {
     const inputs = [70, 50, 41, 32, 29, 20].map((cost, i) => ({ id: `r${i}`, cost }));
-    const { rooms, height } = layoutHouse(inputs, 350, 360);
-    const houseArea = 350 * height;
+    const { tiles, height } = layoutBento(inputs, 350, 360);
+    const gridArea = 350 * height;
     const totalCost = 242;
-    rooms.forEach((room, i) => {
-      expect((room.width * room.height) / houseArea).toBeCloseTo(
+    tiles.forEach((tile, i) => {
+      expect((tile.width * tile.height) / gridArea).toBeCloseTo(
         Math.max(0.08, inputs[i].cost / totalCost),
         1,
       );
     });
-    const filled = rooms.reduce((sum, r) => sum + r.width * r.height, 0);
-    expect(filled).toBeCloseTo(houseArea, 3);
+    const filled = tiles.reduce((sum, r) => sum + r.width * r.height, 0);
+    expect(filled).toBeCloseTo(gridArea, 3);
   });
 
-  test('keeps small rooms readable next to an electric car', () => {
+  test('keeps small tiles readable next to an electric car', () => {
     const inputs = [570, 70, 50, 41, 32, 29, 20, 5].map((cost, i) => ({ id: `r${i}`, cost }));
-    const { rooms } = layoutHouse(inputs, 350, 360);
-    for (const room of rooms) {
-      expect(room.width).toBeGreaterThan(80);
-      expect(room.height).toBeGreaterThan(70);
+    const { tiles } = layoutBento(inputs, 350, 360);
+    for (const tile of tiles) {
+      expect(tile.width).toBeGreaterThan(80);
+      expect(tile.height).toBeGreaterThan(70);
     }
   });
 
-  test('copes with no rooms, and with zero or negative costs', () => {
-    expect(layoutHouse([], 350, 360).rooms).toEqual([]);
-    const { rooms } = layoutHouse([{ id: 'a', cost: -2 }, { id: 'b', cost: 0 }], 350, 360);
-    for (const room of rooms) expect(room.width * room.height).toBeGreaterThan(0);
+  test('copes with no tiles, and with zero or negative costs', () => {
+    expect(layoutBento([], 350, 360).tiles).toEqual([]);
+    const { tiles } = layoutBento([{ id: 'a', cost: -2 }, { id: 'b', cost: 0 }], 350, 360);
+    for (const tile of tiles) expect(tile.width * tile.height).toBeGreaterThan(0);
   });
 });
 

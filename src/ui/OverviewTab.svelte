@@ -4,7 +4,7 @@
   import { calculatePeriodCost, evaluateShiftableDevice } from '../domain/convolution/scheduler';
   import { HOUR_MS, floorTo15MinUtc } from '../domain/pricing/time';
   import { findCurrentSlot, tierForPrice, type PriceTier } from '../domain/horizon';
-  import ApplianceHouse from './ApplianceHouse.svelte';
+  import ApplianceGrid from './ApplianceGrid.svelte';
   import PriceLandscape from './PriceLandscape.svelte';
   import PriceChart from './PriceChart.svelte';
   import RunPlan from './RunPlan.svelte';
@@ -131,7 +131,7 @@
       </p>
     {/if}
 
-    <ApplianceHouse
+    <ApplianceGrid
       {devices}
       summary={periodSummary}
       days={selectedDays}
