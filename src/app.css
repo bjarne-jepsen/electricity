@@ -66,6 +66,9 @@
   --radius-control: 9999px;
   --radius-input: 14px;
 
+  /* Phone shell */
+  --app-header-height: 56px;
+
   /* Spacing & Motion */
   --space-section: 2.25rem;
   --measure-prose: 62ch;
@@ -182,6 +185,67 @@ h1, h2, h3, h4 {
   color: var(--color-ink-subtle);
 }
 
+@media (min-width: 640px) {
+  .input-field {
+    font-size: 0.875rem;
+    min-height: 0;
+  }
+}
+
+/* Finger-sized buttons on touch screens */
+@media (pointer: coarse) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding-inline: 1rem;
+  }
+
+  summary {
+    padding-block: 0.75rem;
+  }
+}
+
+.tab-bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  background-color: var(--color-surface);
+  border-top: 1px solid var(--border-hairline);
+}
+
+@media (min-width: 768px) {
+  .tab-bar {
+    display: none;
+  }
+}
+
+.tab-bar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 60px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab-bar-item[aria-current='page'] {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
 section[id] {
   scroll-margin-top: 1.75rem;
 }
@@ -237,10 +301,12 @@ section[id] {
   box-shadow: var(--shadow-elevated);
 }
 
-.card-interactive:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-elevated);
+@media (hover: hover) {
+  .card-interactive:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-elevated);
+  }
 }
 
 .inset-tile {
@@ -261,7 +327,8 @@ section[id] {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-input);
   padding: 0.575rem 0.875rem;
-  font-size: 0.875rem;
+  font-size: 1rem; /* iOS zooms in on fields below 16px */
+  min-height: 44px;
   transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 
@@ -353,7 +420,7 @@ section[id] {
   transform: translateY(1px);
 }
 
-/* Kinetic animations for the Check-In Horizon hero visualization */
+/* Animations for the price landscape. PriceLandscape.svelte sets their speed through playbackRate. */
 @keyframes spinBlade {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
@@ -371,11 +438,6 @@ section[id] {
   50% { transform: scale(2.15); opacity: 0; }
 }
 
-@keyframes floatSlow {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-4px); }
-}
-
 @keyframes heatShimmer {
   0%, 100% { transform: translateY(0) scaleX(1); opacity: 0.25; }
   50% { transform: translateY(-3px) scaleX(1.06); opacity: 0.65; }
@@ -384,34 +446,30 @@ section[id] {
 .rotor-1 {
   transform-box: fill-box;
   transform-origin: center;
-  animation: spinBlade var(--rotor-speed, 2.2s) linear infinite;
+  animation: spinBlade 10s linear infinite;
 }
 
 .rotor-2 {
   transform-box: fill-box;
   transform-origin: center;
-  animation: spinBlade calc(var(--rotor-speed, 2.2s) * 1.18) linear infinite;
+  animation: spinBlade 11.8s linear infinite;
 }
 
 .rotor-3 {
   transform-box: fill-box;
   transform-origin: center;
-  animation: spinBlade calc(var(--rotor-speed, 2.2s) * 1.35) linear infinite;
+  animation: spinBlade 13.5s linear infinite;
 }
 
 .breeze-line {
   stroke-dasharray: 48 132;
-  animation: breezeFlow var(--breeze-speed, 2.6s) linear infinite;
+  animation: breezeFlow 10s linear infinite;
 }
 
 .beacon-ring {
   transform-box: fill-box;
   transform-origin: center;
   animation: pulseBeacon 2.2s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
-}
-
-.float-badge {
-  animation: floatSlow 3.8s ease-in-out infinite;
 }
 
 .heat-arc {

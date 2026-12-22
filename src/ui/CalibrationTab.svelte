@@ -77,7 +77,7 @@
 </script>
 
 <div class="space-y-8">
-  <section class="card p-5 sm:p-7">
+  <section class="card p-4 sm:p-7">
     <p class="eyebrow">Afstemning</p>
     <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Tjek appen mod din rigtige elregning</h2>
     <p class="mt-2 text-sm leading-relaxed" style="color: var(--color-ink-muted); max-width: var(--measure-prose);">
@@ -124,7 +124,7 @@
   {#if report}
     <section class="grid gap-4 md:grid-cols-2">
       <!-- Bill verification -->
-      <div class="card p-5 sm:p-7">
+      <div class="card p-4 sm:p-7">
         <p class="eyebrow">Variable omkostninger</p>
         <h3 class="mt-1 text-base font-semibold" style="color: var(--color-ink);">
           Regningsafstemning (<span class="num">{formatLocalDateTime(report.fromUtcMs)} til {formatLocalDateTime(report.toUtcMs)}</span>)
@@ -166,7 +166,7 @@
       </div>
 
       <!-- Residual / model calibration -->
-      <div class="card p-5 sm:p-7">
+      <div class="card p-4 sm:p-7">
         <p class="eyebrow">Modelkalibrering</p>
         <h3 class="mt-1 text-base font-semibold" style="color: var(--color-ink);">
           Passer din apparatliste med virkeligheden?

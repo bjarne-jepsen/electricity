@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PriceSlot } from '../domain/types';
   import { formatLocalDate, formatLocalTime, getCopenhagenParts } from '../domain/pricing/time';
+  import { tierForPrice } from '../domain/horizon';
   import { fmtDkkPerKwh, fmtNumber2 } from './format';
 
   interface HighlightedWindow {
@@ -169,21 +170,28 @@
   }
 
   function barColor(price: number): string {
-    if (price < 1.2) return 'var(--color-cheap-bar)';
-    if (price < 2.2) return 'var(--color-normal-bar)';
-    if (price < 3.2) return 'var(--color-expensive-bar)';
-    return 'var(--color-peak-bar)';
+    return `var(--color-${tierForPrice(price)}-bar)`;
   }
 
   function priceInkColor(price: number): string {
-    if (price < 1.2) return 'var(--color-cheap)';
-    if (price < 2.2) return 'var(--color-normal)';
-    if (price < 3.2) return 'var(--color-expensive)';
-    return 'var(--color-peak)';
+    return `var(--color-${tierForPrice(price)})`;
   }
+
+  let scroller = $state<HTMLElement | null>(null);
+
+  // Bring the current hour, or the chosen device window, into view on narrow screens
+  let focusX = $derived.by(() => {
+    if (highlightRect) return highlightRect.x;
+    const nowIdx = hourlyBars.findIndex((b) => b.isNow);
+    return nowIdx < 0 ? 0 : LEFT_PAD + nowIdx * BAR_STEP;
+  });
+
+  $effect(() => {
+    if (scroller) scroller.scrollLeft = focusX - 72;
+  });
 </script>
 
-<section id="timepriser" class="card p-5 sm:p-7">
+<section id="timepriser" class="card p-4 sm:p-7">
   {#if hourlyBars.length === 0}
     <p class="eyebrow">Time for time</p>
     <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Døgnets strømpris</h2>
@@ -194,15 +202,15 @@
         <p class="eyebrow">Time for time</p>
         <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Døgnets strømpris</h2>
         <p class="mt-1 text-xs" style="color: var(--color-ink-muted);">
-          Alt inkl. moms. Hold musen over eller tryk på en time for at se opdelingen.
+          Alt inkl. moms. Tryk på en time for at se opdelingen.
         </p>
       </div>
 
       {#if activeBar}
         <div
-          class="inset-tile min-w-[235px] px-4 py-2.5 text-right"
+          class="inset-tile w-full px-4 py-3 sm:w-auto sm:min-w-[235px] sm:text-right"
         >
-          <div class="flex items-center justify-end gap-2 text-xs">
+          <div class="flex items-center gap-2 text-xs sm:justify-end">
             <span class="num font-semibold" style="color: var(--color-ink);">
               kl. {formatLocalTime(activeBar.hourStartUtcMs)} – {formatLocalTime(activeBar.hourStartUtcMs + 3600000)} - {formatLocalDate(activeBar.hourStartUtcMs)}
             </span>
@@ -231,7 +239,7 @@
             <div style="width: {activeBreakdownPcts.grid.toFixed(1)}%; background-color: #6366f1;" class="h-full rounded-sm"></div>
             <div style="width: {activeBreakdownPcts.other.toFixed(1)}%; background-color: #94a3b8;" class="h-full rounded-sm"></div>
           </div>
-          <div class="num mt-1.5 flex flex-wrap justify-end gap-x-3 text-xs" style="color: var(--color-ink-muted);">
+          <div class="num mt-1.5 flex flex-wrap gap-x-3 text-xs sm:justify-end" style="color: var(--color-ink-muted);">
             <span>Strøm {fmtNumber2(activeBar.spotInclVat)}</span>
             <span>Transport {fmtNumber2(activeBar.gridInclVat)}</span>
             <span>Afgift {fmtNumber2(activeBar.otherInclVat)}</span>
@@ -266,10 +274,12 @@
       </div>
     {/if}
 
-    <div class="overflow-x-auto pb-1">
+    <!-- Full bar size with sideways scroll on narrow screens; fits the card on wide ones -->
+    <div bind:this={scroller} class="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
       <svg
         viewBox="0 0 {svgWidth} 214"
-        class="block h-52 w-full min-w-[540px] select-none"
+        class="block h-[214px] w-[var(--chart-width)] max-w-none select-none lg:h-52 lg:w-full"
+        style="--chart-width: {svgWidth}px;"
         role="img"
         aria-label="Søjlerepræsentation af strømprisen time for time inkl. moms"
       >

@@ -61,7 +61,7 @@
 </script>
 
 <div class="space-y-8">
-  <section class="card p-5 sm:p-7">
+  <section class="card p-4 sm:p-7">
     <p class="eyebrow">Opsætning</p>
     <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">El-aftale &amp; netselskab</h2>
     <p class="mt-2 text-sm leading-relaxed" style="color: var(--color-ink-muted); max-width: var(--measure-prose);">
@@ -172,7 +172,7 @@
     </form>
   </section>
 
-  <section class="card p-5 sm:p-7">
+  <section class="card p-4 sm:p-7">
     <p class="eyebrow">Privatliv &amp; eksport</p>
     <h2 class="mt-1 text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Sikkerhedskopi (ingen brugerkonto)</h2>
     <p class="mt-2 text-sm" style="color: var(--color-ink-muted); max-width: var(--measure-prose);">
