@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { Device, HouseholdTariffConfig, PriceSlot, ShiftableCycleDevice } from '../domain/types';
   import { calculatePeriodCost, evaluateShiftableDevice } from '../domain/convolution/scheduler';
   import {
@@ -9,8 +10,9 @@
     getCopenhagenParts,
   } from '../domain/pricing/time';
   import { getCycleTotalKwh } from '../domain/devices/profiles';
-  import { fmtDkk, fmtDkkPerKwh, fmtKwh, fmtNumber2, fmtOrePerKwh } from './format';
-  import CheckInHorizon, { type PriceTier } from './CheckInHorizon.svelte';
+  import { fmtDkk, fmtDkkPerKwh, fmtKwh, fmtOrePerKwh } from './format';
+  import { findCurrentSlot, tierForPrice, type PriceTier } from '../domain/horizon';
+  import PriceLandscape from './PriceLandscape.svelte';
   import PriceChart from './PriceChart.svelte';
 
   interface Props {
@@ -19,26 +21,22 @@
     devices: Device[];
     config: HouseholdTariffConfig;
     nowUtcMs: number;
+    /** Shown right below the price landscape, so the landscape stays first */
+    warning?: string | null;
   }
 
-  let { slots, historicalSlots, devices, config, nowUtcMs }: Props = $props();
+  let { slots, historicalSlots, devices, config, nowUtcMs, warning = null }: Props = $props();
 
   let selectedDays = $state(30);
   let selectedDeviceId = $state<string | null>(null);
   let breakdownOpen = $state(false);
 
-  let localNow = $derived(getCopenhagenParts(nowUtcMs));
-  let checkInTimeLabel = $derived(
-    `${String(localNow.hour).padStart(2, '0')}:${String(localNow.minute).padStart(2, '0')}`,
-  );
   let midHorizonTimeLabel = $derived(
     `kl. ${String(getCopenhagenParts(nowUtcMs + 12 * HOUR_MS).hour).padStart(2, '0')}:00`,
   );
 
-  let currentSlot = $derived.by(() => {
-    const anchor = floorTo15MinUtc(nowUtcMs);
-    return slots.find((s) => s.slotStartUtcMs === anchor) ?? slots[0] ?? null;
-  });
+  let current = $derived(findCurrentSlot(slots, nowUtcMs));
+  let currentSlot = $derived(current?.slot ?? null);
 
   let next24hStats = $derived.by(() => {
     const start = floorTo15MinUtc(nowUtcMs);
@@ -66,48 +64,21 @@
     return { cheapest, priciest };
   });
 
+  const TIER_ADVICE: Record<PriceTier, string> = {
+    cheap: 'Sæt bare både opvask og tøjvask over.',
+    normal: 'Brug strømmen som du plejer, eller gem det tungeste til et billigere tidspunkt.',
+    expensive: 'Kan vasken vente til senere, er der pæne penge at spare.',
+    peak: 'Lad opvaskemaskinen tage en velfortjent lur til i nat.',
+  };
+
   let priceMood = $derived.by(() => {
     if (!currentSlot) return null;
-    const p = currentSlot.totalInclVatDkkPerKwh;
-    const oreText = p < 1 ? `${Math.round(p * 100)} øre/kWh` : `${fmtNumber2(p)} kr./kWh`;
-
-    if (p < 1.2) {
-      return {
-        tier: 'cheap' as PriceTier,
-        verdict: '“Grøn medvind på nettet — sæt bare både opvask og tøjvask over.”',
-        turbineCaption: `Fuld fart · ${oreText}`,
-        color: 'var(--color-cheap)',
-        bg: 'var(--color-cheap-bg)',
-        glow: 'var(--color-cheap-glow)',
-      };
-    }
-    if (p < 2.2) {
-      return {
-        tier: 'normal' as PriceTier,
-        verdict: 'Rolig hverdagspris. Brug strømmen som du plejer, eller gem det tungeste til et billigere tidspunkt',
-        turbineCaption: `Jævn brise · ${oreText}`,
-        color: 'var(--color-normal)',
-        bg: 'var(--color-normal-bg)',
-        glow: 'var(--color-normal-glow)',
-      };
-    }
-    if (p < 3.2) {
-      return {
-        tier: 'expensive' as PriceTier,
-        verdict: '“Strømmen er i den dyre ende — kan vasken vente til senere, er der pæne penge at spare.”',
-        turbineCaption: `Svag vind · ${oreText}`,
-        color: 'var(--color-expensive)',
-        bg: 'var(--color-expensive-bg)',
-        glow: 'var(--color-expensive-glow)',
-      };
-    }
+    const tier = tierForPrice(currentSlot.totalInclVatDkkPerKwh);
     return {
-      tier: 'peak' as PriceTier,
-      verdict: '“Rødglødende spidsbelastning — lad opvaskemaskinen tage en velfortjent lur til i nat.”',
-      turbineCaption: `Vindstille spids · ${oreText}`,
-      color: 'var(--color-peak)',
-      bg: 'var(--color-peak-bg)',
-      glow: 'var(--color-peak-glow)',
+      tier,
+      advice: TIER_ADVICE[tier],
+      color: `var(--color-${tier})`,
+      bg: `var(--color-${tier}-bg)`,
     };
   });
 
@@ -224,8 +195,11 @@
     };
   });
 
-  function toggleDeviceHighlight(deviceId: string) {
+  async function toggleDeviceHighlight(deviceId: string) {
     selectedDeviceId = selectedDeviceId === deviceId ? null : deviceId;
+    if (!selectedDeviceId) return;
+    await tick();
+    document.getElementById('timepriser')?.scrollIntoView({ block: 'start' });
   }
 
   let periodSlots = $derived.by(() => {
@@ -302,112 +276,86 @@
 </script>
 
 <div class="space-y-9 sm:space-y-10">
-  <!-- 1. HERO STAGE: PLAYFUL KINETIC CHECK-IN VISUALIZATION -->
-  {#if currentSlot && priceMood}
-    <section
-      id="pris-lige-nu"
-      class="card card-elevated relative overflow-hidden p-5 sm:p-8"
-    >
-      <!-- Price-reactive ambient radial wash -->
-      <div
-        class="pointer-events-none absolute inset-0 transition-all duration-700"
-        style="background: radial-gradient(640px circle at 82% 24%, {priceMood.glow}, transparent 68%), radial-gradient(480px circle at 10% 10%, {priceMood.bg}, transparent 60%);"
-        aria-hidden="true"
-      ></div>
+  <!-- 1. PRICE LANDSCAPE: the first thing you see -->
+  {#if current && currentSlot && priceMood}
+    <PriceLandscape
+      {slots}
+      {currentSlot}
+      isLive={current.isLive}
+      {nowUtcMs}
+      cheapest={next24hStats?.cheapest ?? null}
+      priciest={next24hStats?.priciest ?? null}
+    />
 
-      <div class="relative z-10 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center">
-        <!-- Left: Editorial Check-In Readout -->
-        <div class="space-y-4 lg:col-span-6">
-          <h2 class="sr-only">Strømpris ved dit check-in</h2>
+    {#if warning}
+      <p
+        role="alert"
+        class="rounded-2xl px-4 py-3 text-sm"
+        style="background-color: var(--color-expensive-bg); border: 1px solid var(--color-expensive-border); color: var(--color-expensive);"
+      >
+        {warning}
+      </p>
+    {/if}
 
-          <div>
-            <div class="flex items-baseline gap-2.5">
+    <!-- 2. WHAT THE PRICE MEANS -->
+    <section id="prisen-betyder" class="card p-4 sm:p-7">
+      <h2 class="text-xl font-semibold leading-snug tracking-tight sm:text-2xl" style="color: var(--color-ink); max-width: 34ch;">
+        {priceMood.advice}
+      </h2>
+      <div class="mt-4">
+        <div class="mb-2.5 text-xs font-medium" style="color: var(--color-ink-subtle);">
+          Lige nu svarer det til:
+        </div>
+        <div class="grid grid-cols-3 gap-3 sm:gap-4">
+          {#each checkInComparisons as item (item.kind)}
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
               <span
-                class="display-num text-6xl font-bold leading-none sm:text-7xl"
-                style="color: {priceMood.color};"
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+                style="background-color: {priceMood.bg}; color: {priceMood.color};"
+                aria-hidden="true"
               >
-                {fmtNumber2(currentSlot.totalInclVatDkkPerKwh)}
+                {#if item.kind === 'kettle'}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M5 10h10v4a5 5 0 0 1-10 0v-4Z" />
+                    <path d="M15 11h1.5a2 2 0 0 1 0 4H15" />
+                    <path d="M4 20h12" />
+                    <path d="M8.5 7c0-1 .8-1.5.8-2.5" />
+                    <path d="M12 7c0-1 .8-1.5.8-2.5" />
+                  </svg>
+                {:else if item.kind === 'dishwasher'}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="4" width="16" height="16" rx="3" />
+                    <line x1="4" y1="8.5" x2="20" y2="8.5" />
+                    <circle cx="7.5" cy="6.25" r="0.6" fill="currentColor" />
+                    <circle cx="10" cy="6.25" r="0.6" fill="currentColor" />
+                    <path d="M8.5 14.5a3.5 3.5 0 0 0 7 0" />
+                    <line x1="12" y1="11.5" x2="12" y2="14.5" />
+                  </svg>
+                {:else if item.kind === 'ev'}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M5 16H3.5a1 1 0 0 1-1-1v-3.5l2-4.2A2 2 0 0 1 6.3 6h9.4a2 2 0 0 1 1.8 1.3l2 4.2V15a1 1 0 0 1-1 1H17" />
+                    <circle cx="7.5" cy="16" r="2" />
+                    <circle cx="16.5" cy="16" r="2" />
+                    <path d="M9.5 16h5" />
+                    <path d="M12.3 9L11 11.5h2l-1.3 2.5" />
+                  </svg>
+                {:else}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" />
+                  </svg>
+                {/if}
               </span>
-              <div class="flex flex-col">
-                <span class="text-base font-medium sm:text-lg" style="color: var(--color-ink-muted);">kr./kWh</span>
-                <span class="text-xs" style="color: var(--color-ink-subtle);">alt inkl. moms</span>
+              <div class="min-w-0">
+                <div class="truncate text-xs" style="color: var(--color-ink-muted);">{item.label}</div>
+                <div class="num shrink-0 text-sm font-semibold" style="color: var(--color-ink);">{item.value}</div>
               </div>
             </div>
-
-            <p class="mt-3 text-base leading-relaxed" style="color: var(--color-ink); max-width: var(--measure-prose);">
-              {priceMood.verdict}
-            </p>
-          </div>
-
-          <!-- Playful everyday comparisons -->
-          <div class="pt-1">
-            <div class="mb-2.5 text-xs font-medium" style="color: var(--color-ink-subtle);">
-              Lige nu svarer det til:
-            </div>
-            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4">
-              {#each checkInComparisons as item (item.kind)}
-                <div class="flex items-center gap-2.5">
-                  <span
-                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                    style="background-color: {priceMood.bg}; color: {priceMood.color};"
-                    aria-hidden="true"
-                  >
-                    {#if item.kind === 'kettle'}
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M5 10h10v4a5 5 0 0 1-10 0v-4Z" />
-                        <path d="M15 11h1.5a2 2 0 0 1 0 4H15" />
-                        <path d="M4 20h12" />
-                        <path d="M8.5 7c0-1 .8-1.5.8-2.5" />
-                        <path d="M12 7c0-1 .8-1.5.8-2.5" />
-                      </svg>
-                    {:else if item.kind === 'dishwasher'}
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="4" y="4" width="16" height="16" rx="3" />
-                        <line x1="4" y1="8.5" x2="20" y2="8.5" />
-                        <circle cx="7.5" cy="6.25" r="0.6" fill="currentColor" />
-                        <circle cx="10" cy="6.25" r="0.6" fill="currentColor" />
-                        <path d="M8.5 14.5a3.5 3.5 0 0 0 7 0" />
-                        <line x1="12" y1="11.5" x2="12" y2="14.5" />
-                      </svg>
-                    {:else if item.kind === 'ev'}
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M5 16H3.5a1 1 0 0 1-1-1v-3.5l2-4.2A2 2 0 0 1 6.3 6h9.4a2 2 0 0 1 1.8 1.3l2 4.2V15a1 1 0 0 1-1 1H17" />
-                        <circle cx="7.5" cy="16" r="2" />
-                        <circle cx="16.5" cy="16" r="2" />
-                        <path d="M9.5 16h5" />
-                        <path d="M12.3 9L11 11.5h2l-1.3 2.5" />
-                      </svg>
-                    {:else}
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" />
-                      </svg>
-                    {/if}
-                  </span>
-                  <div class="flex min-w-0 flex-1 items-baseline justify-between gap-2 sm:block">
-                    <div class="truncate text-xs" style="color: var(--color-ink-muted);">{item.label}</div>
-                    <div class="num shrink-0 text-sm font-semibold" style="color: var(--color-ink);">{item.value}</div>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          </div>
-        </div>
-
-        <!-- Right: Kinetic Nordic Wind & Price-Horizon Scene -->
-        <div class="lg:col-span-6">
-          <CheckInHorizon
-            currentPrice={currentSlot.totalInclVatDkkPerKwh}
-            tier={priceMood.tier}
-            {slots}
-            {nowUtcMs}
-            caption={priceMood.turbineCaption}
-            {checkInTimeLabel}
-          />
+          {/each}
         </div>
       </div>
 
-      <!-- Hero Bottom KPI Strip & Expandable Price Composition -->
-      <div class="relative z-10 mt-6 pt-5" style="border-top: 1px solid var(--border-hairline);">
+      <!-- Next 24 hours & Expandable Price Composition -->
+      <div class="mt-5 pt-5" style="border-top: 1px solid var(--border-hairline);">
         {#if next24hStats?.cheapest && next24hStats?.priciest && priceSpanMeta}
           {@const forecastExtremes = [
             {
@@ -433,7 +381,7 @@
           ]}
           <h3 class="eyebrow mb-3">24 timers forecast</h3>
 
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {#each forecastExtremes as item (item.key)}
               <div
                 class="relative flex flex-col justify-between overflow-hidden rounded-2xl p-3.5 sm:p-4"
@@ -442,7 +390,7 @@
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <span
-                      class="inline-flex h-6 w-6 items-center justify-center rounded-full"
+                      class="hidden h-6 w-6 items-center sm:inline-flex justify-center rounded-full"
                       style="background-color: var(--color-surface); color: {item.ink}; border: 1px solid {item.border};"
                       aria-hidden="true"
                     >
@@ -459,7 +407,7 @@
                     <span class="text-xs font-semibold" style="color: {item.ink};">{item.label}</span>
                   </div>
                   <span
-                    class="num rounded-full px-2 py-0.5 text-[11px] font-medium"
+                    class="num whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium"
                     style="background-color: var(--color-surface); color: var(--color-ink-muted); border: 1px solid var(--border-hairline);"
                   >
                     {formatHoursUntil(item.data.hourUtcMs)}
@@ -471,14 +419,14 @@
                     {fmtDkk(item.data.price)}
                   </span>
                   <span class="num text-xs" style="color: var(--color-ink-muted);">
-                    - kl. {formatLocalTime(item.data.hourUtcMs)} - {formatLocalDate(item.data.hourUtcMs)}
+                    kl. {formatLocalTime(item.data.hourUtcMs)} - {formatLocalDate(item.data.hourUtcMs)}
                   </span>
                 </div>
               </div>
             {/each}
 
             <!-- Prisspænd spot -->
-            <div class="inset-tile flex flex-col justify-between p-3.5 sm:p-4">
+            <div class="inset-tile col-span-2 flex flex-col justify-between p-3.5 sm:col-span-1 sm:p-4">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold" style="color: var(--color-ink-muted);">Prisspænd</span>
                 <span class="num text-xs font-semibold" style="color: var(--color-ink);">{priceSpanMeta.label}</span>
@@ -508,12 +456,12 @@
         {/if}
 
         <!-- Price composition toggle -->
-        <div class="mt-4">
+        <div class="mt-2">
           <button
             type="button"
             aria-expanded={breakdownOpen}
             onclick={() => (breakdownOpen = !breakdownOpen)}
-            class="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium transition hover:opacity-75"
+            class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-left text-sm font-medium transition hover:opacity-75"
             style="color: var(--color-ink);"
           >
             <span
@@ -528,7 +476,7 @@
         </div>
 
         {#if breakdownOpen}
-          <div class="pt-4">
+          <div class="pt-2">
             <!-- Proportional Stacked Bar -->
             <div class="flex h-3.5 w-full gap-0.5 overflow-hidden rounded-full">
               {#each breakdownItems as seg}
@@ -560,14 +508,14 @@
     </section>
   {/if}
 
-  <!-- 2. SMART START: SHIFTABLE APPLIANCES -->
+  <!-- 3. SMART START: SHIFTABLE APPLIANCES -->
   <section id="kan-udskydes" class="space-y-4">
     <div>
       <h2 class="text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">
         Hvornår bør du tænde?
       </h2>
       <p class="mt-1 text-sm" style="color: var(--color-ink-muted); max-width: var(--measure-prose);">
-        Beregningen ser 24 timer frem og regner med hvert apparats faktiske effektprofil. Klik på et apparat for at markere vinduet i døgnkurven.
+        Beregningen ser 24 timer frem og regner med hvert apparats faktiske effektprofil. Tryk på et apparat for at se vinduet i døgnkurven.
       </p>
     </div>
 
@@ -586,7 +534,7 @@
             <button
               type="button"
               aria-pressed={isSelected}
-              class="card card-interactive flex w-full cursor-pointer flex-col justify-between gap-4 p-5 text-left sm:p-6"
+              class="card card-interactive flex w-full cursor-pointer flex-col justify-between gap-4 p-4 text-left sm:p-6"
               style={isSelected
                 ? 'border-color: var(--color-cheap-bar); box-shadow: 0 0 0 2px var(--color-cheap-bg), var(--shadow-elevated);'
                 : ''}
@@ -676,8 +624,8 @@
                   <div class="text-xs" style="color: var(--color-ink-muted);">
                     Billigst kl. <span class="num font-semibold" style="color: var(--color-ink);">{formatLocalTime(rec.cheapestWindowStartUtcMs)}</span>
                   </div>
-                  <div class="mt-0.5 flex items-baseline gap-1.5">
-                    <span class="num text-xl font-bold" style="color: var(--color-cheap);">
+                  <div class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
+                    <span class="num whitespace-nowrap text-xl font-bold" style="color: var(--color-cheap);">
                       {fmtDkk(rec.cheapestWindowCostDkk)}
                     </span>
                     {#if shouldWait}
@@ -744,7 +692,7 @@
     {/if}
   </section>
 
-  <!-- 3. HOURLY PRICE CHART -->
+  <!-- 4. HOURLY PRICE CHART -->
   <PriceChart
     {slots}
     {nowUtcMs}
@@ -753,8 +701,8 @@
     onClearHighlight={() => (selectedDeviceId = null)}
   />
 
-  <!-- 4. VISUAL APPLIANCE COST BREAKDOWN -->
-  <section id="apparat-omkostninger" class="card p-5 sm:p-7">
+  <!-- 5. VISUAL APPLIANCE COST BREAKDOWN -->
+  <section id="apparat-omkostninger" class="card p-4 sm:p-7">
     <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         <p class="eyebrow">Økonomi &amp; forbrug</p>
@@ -769,7 +717,7 @@
       <div
         role="group"
         aria-label="Vælg tidsperiode"
-        class="inline-flex rounded-full p-1 text-xs"
+        class="flex w-full rounded-full p-1 text-sm sm:inline-flex sm:w-auto sm:text-xs"
         style="background-color: var(--color-surface-inset);"
       >
         {#each [1, 7, 30, 365] as d}
@@ -777,7 +725,7 @@
           <button
             type="button"
             aria-pressed={active}
-            class="cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 transition"
+            class="min-h-11 flex-1 cursor-pointer whitespace-nowrap rounded-full px-3 transition sm:min-h-8"
             style={active
               ? 'background-color: var(--color-surface); color: var(--color-ink); font-weight: 600; box-shadow: var(--shadow-card);'
               : 'color: var(--color-ink-muted); font-weight: 500;'}
@@ -821,7 +769,7 @@
     </div>
 
     <!-- Visual Ranked Spend List -->
-    <div class="divide-y" style="border-color: var(--border-hairline);">
+    <div class="divide-y divide-[var(--border-hairline)]">
       {#each sortedDeviceCosts as row}
         {@const isShiftable = row.category === 'shiftable'}
         {@const barTotalPct = Math.max(8, (row.estimatedCostInclVatDkk / maxDeviceCost) * 100)}

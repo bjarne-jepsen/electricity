@@ -195,12 +195,12 @@
     <div class="grid gap-4 md:grid-cols-2">
       {#each devices as d}
         <article
-          class="card p-5 transition {d.enabled ? '' : 'opacity-60'}"
+          class="card p-4 transition sm:p-5 {d.enabled ? '' : 'opacity-60'}"
           style={editingId === d.id
             ? 'border-color: var(--color-action); box-shadow: 0 0 0 2px var(--border-strong), var(--shadow-elevated);'
             : ''}
         >
-          <div class="flex items-start justify-between gap-2">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
             <div>
               <div class="flex flex-wrap items-center gap-2">
                 <h3 class="font-semibold tracking-tight" style="color: var(--color-ink);">{d.name}</h3>
@@ -215,7 +215,7 @@
                 <p class="mt-1 text-xs" style="color: var(--color-ink-subtle);">{d.sourceNote}</p>
               {/if}
             </div>
-            <div class="flex flex-wrap items-center justify-end gap-1.5">
+            <div class="flex items-center gap-2 sm:order-none sm:flex-wrap sm:justify-end sm:gap-1.5">
               <button
                 type="button"
                 class="btn-secondary px-2.5 py-1 text-xs"
@@ -273,7 +273,7 @@
   <!-- Add / Edit device form -->
   <section
     bind:this={formSection}
-    class="card p-5 sm:p-7"
+    class="card p-4 sm:p-7"
     style={editingId ? 'border-color: var(--color-action);' : ''}
   >
     <div class="flex flex-wrap items-center justify-between gap-2">

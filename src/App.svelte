@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type {
     DatahubPricelistRecord,
     DayAheadPriceRecord,
@@ -24,6 +24,13 @@
 
   type TabId = 'overview' | 'devices' | 'calibration' | 'settings';
   type ThemeMode = 'light' | 'dark';
+
+  const TABS: { id: TabId; label: string; icon: string }[] = [
+    { id: 'overview', label: 'Overblik', icon: 'M13 2 4.5 13.5H12L11 22l8.5-11.5H12L13 2Z' },
+    { id: 'devices', label: 'Apparater', icon: 'M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8Z' },
+    { id: 'calibration', label: 'Elregning', icon: 'M6 2h12v20l-3-2-3 2-3-2-3 2V2ZM9.5 7.5h5M9.5 12h5' },
+    { id: 'settings', label: 'Indstillinger', icon: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4' },
+  ];
 
   let activeTab = $state<TabId>('overview');
   let theme = $state<ThemeMode>('light');
@@ -50,6 +57,9 @@
   let livePriceSlots = $derived(
     allPriceSlots.filter((s) => s.slotStartUtcMs >= nowUtcMs - 24 * HOUR_MS),
   );
+
+  // The landscape comes first on the overview, so it shows warnings below itself
+  let showsLandscape = $derived(activeTab === 'overview' && livePriceSlots.length > 0);
 
   let enabledDeviceCount = $derived(devices.filter((d) => d.enabled).length);
 
@@ -143,6 +153,12 @@
     return () => clearInterval(timer);
   });
 
+  async function openTab(id: TabId) {
+    activeTab = id;
+    await tick();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
   async function handleSaveConfig(next: HouseholdTariffConfig) {
     const needsFetch =
       next.priceArea !== config.priceArea || next.gridOperatorGln !== config.gridOperatorGln;
@@ -166,12 +182,12 @@
 
 <a href="#main-content" class="skip-link">Spring til hovedindhold</a>
 
-<div class="mx-auto flex min-h-screen max-w-5xl flex-col px-4 pb-16 pt-5 sm:px-6 sm:pt-7">
-  <header class="mb-7 flex flex-wrap items-center justify-between gap-4 sm:mb-9">
+<div class="mx-auto flex min-h-screen max-w-5xl flex-col px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-6 md:pb-16 md:pt-7">
+  <header class="relative z-10 flex h-[var(--app-header-height)] items-center justify-between gap-3 md:mb-9 md:h-auto md:flex-wrap md:gap-4">
     <!-- Brand Mark & Metadata -->
     <div class="flex items-center gap-3">
       <div
-        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+        class="hidden h-10 w-10 shrink-0 items-center justify-center rounded-2xl lg:flex"
         style="background-color: var(--color-action); color: var(--color-action-ink);"
         aria-hidden="true"
       >
@@ -192,49 +208,44 @@
             {config.priceArea}
           </span>
         </div>
-        <p class="text-xs" style="color: var(--color-ink-muted);">
+        <p class="hidden text-xs lg:block" style="color: var(--color-ink-muted);">
           {config.gridOperatorName.replace(/ A\/S$/i, '')} · {config.supplierName} · Alt inkl. moms
         </p>
       </div>
     </div>
 
-    <!-- Centered Floating Pill Navigation -->
-    <nav aria-label="Hovednavigation" class="order-3 w-full overflow-x-auto sm:order-2 sm:w-auto">
+    <!-- Pill navigation from tablet size and up; phones get the tab bar at the bottom -->
+    <nav aria-label="Hovednavigation" class="order-3 hidden md:order-2 md:block">
       <div
-        class="inline-flex min-w-full items-center gap-1 rounded-full p-1 sm:min-w-0"
+        class="inline-flex items-center gap-1 rounded-full p-1"
         style="background-color: var(--color-surface); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-card);"
       >
-        {#each [
-          { id: 'overview', label: 'Overblik', count: null },
-          { id: 'devices', label: 'Apparater', count: enabledDeviceCount },
-          { id: 'calibration', label: 'Elregning', count: null },
-          { id: 'settings', label: 'Indstillinger', count: null },
-        ] as tab}
+        {#each TABS as tab (tab.id)}
           {@const isActive = activeTab === tab.id}
           <button
             type="button"
             aria-current={isActive ? 'page' : undefined}
-            class="flex-1 cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs transition sm:flex-none"
+            class="cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs transition"
             style={isActive
               ? 'background-color: var(--color-action); color: var(--color-action-ink); font-weight: 600;'
               : 'color: var(--color-ink-muted); font-weight: 500;'}
-            onclick={() => (activeTab = tab.id as TabId)}
+            onclick={() => openTab(tab.id)}
           >
-            {tab.label}{#if tab.count !== null}<span class="num ml-1 opacity-75">{tab.count}</span>{/if}
+            {tab.label}{#if tab.id === 'devices'}<span class="num ml-1 opacity-75">{enabledDeviceCount}</span>{/if}
           </button>
         {/each}
       </div>
     </nav>
 
     <!-- Quiet Utility Icon Controls -->
-    <div class="order-2 flex items-center gap-2 sm:order-3">
+    <div class="order-2 flex items-center gap-2 md:order-3">
       <button
         type="button"
         disabled={loading}
         onclick={() => refreshMarketData(true)}
         aria-label={loading ? 'Henter priser' : 'Opdatér priser'}
         title={loading ? 'Henter priser…' : 'Opdatér priser'}
-        class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+        class="inline-flex h-11 cursor-pointer items-center gap-1.5 md:h-9 rounded-full px-3 text-xs font-medium transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
         style="background-color: var(--color-surface); border: 1px solid var(--border-hairline); color: var(--color-ink-muted);"
       >
         <svg
@@ -252,7 +263,7 @@
           <path d="M21 12a9 9 0 1 1-2.64-6.36" />
           <path d="M21 3v6h-6" />
         </svg>
-        <span class="num">
+        <span class="num max-[359px]:hidden">
           {#if loading}
             Henter…
           {:else if lastUpdatedMs}
@@ -268,7 +279,7 @@
         onclick={toggleTheme}
         aria-label={theme === 'light' ? 'Skift til mørkt tema' : 'Skift til lyst tema'}
         title={theme === 'light' ? 'Skift til mørkt tema' : 'Skift til lyst tema'}
-        class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition hover:opacity-80"
+        class="inline-flex h-11 w-11 cursor-pointer md:h-9 md:w-9 items-center justify-center rounded-full transition hover:opacity-80"
         style="background-color: var(--color-surface); border: 1px solid var(--border-hairline); color: var(--color-ink);"
       >
         {#if theme === 'light'}
@@ -292,7 +303,7 @@
     </div>
   </header>
 
-  {#if errorMsg}
+  {#if errorMsg && !showsLandscape}
     <div
       role="alert"
       class="mb-6 rounded-2xl px-4 py-3 text-xs"
@@ -302,16 +313,16 @@
     </div>
   {/if}
 
-  <main id="main-content" class="flex-1">
+  <main id="main-content" class="flex-1" class:pt-4={!showsLandscape}>
     {#if activeTab === 'overview'}
       {#if loading && livePriceSlots.length === 0}
-        <div class="card card-elevated p-8 text-center">
+        <div class="flex min-h-[60svh] flex-col items-center justify-center p-8 text-center">
           <div class="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-t-transparent" style="border-color: var(--border-strong); border-top-color: var(--color-ink);"></div>
           <p class="text-sm font-medium" style="color: var(--color-ink);">Henter friske elpriser og tariffer…</p>
           <p class="mt-1 text-xs" style="color: var(--color-ink-muted);">Forbinder til Energi Data Service ({config.priceArea})</p>
         </div>
       {:else}
-        <OverviewTab slots={livePriceSlots} historicalSlots={allPriceSlots} {devices} {config} {nowUtcMs} />
+        <OverviewTab slots={livePriceSlots} historicalSlots={allPriceSlots} {devices} {config} {nowUtcMs} warning={errorMsg} />
       {/if}
     {:else if activeTab === 'devices'}
       <DevicesTab {devices} onSave={handleSaveDevice} onDelete={handleDeleteDevice} />
@@ -326,6 +337,7 @@
     class="mt-14 flex flex-wrap items-center justify-between gap-2 pt-5 text-xs"
     style="border-top: 1px solid var(--border-hairline); color: var(--color-ink-subtle);"
   >
+    <p class="md:hidden">{config.gridOperatorName.replace(/ A\/S$/i, '')} · {config.supplierName} · Alt inkl. moms</p>
     <p>100 % privat · Ingen brugerkonto · Dine data gemmes kun på din egen enhed.</p>
     <p>
       Priser &amp; tariffer fra
@@ -340,3 +352,15 @@
     </p>
   </footer>
 </div>
+
+<nav aria-label="Hovednavigation" class="tab-bar">
+  {#each TABS as tab (tab.id)}
+    {@const isActive = activeTab === tab.id}
+    <button type="button" aria-current={isActive ? 'page' : undefined} class="tab-bar-item" onclick={() => openTab(tab.id)}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={isActive ? 2.2 : 1.8} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d={tab.icon} />
+      </svg>
+      {tab.label}
+    </button>
+  {/each}
+</nav>
