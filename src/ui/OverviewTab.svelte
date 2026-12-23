@@ -3,7 +3,7 @@
   import type { Device, HouseholdTariffConfig, PriceSlot, ShiftRecommendation } from '../domain/types';
   import { calculatePeriodCost, evaluateShiftableDevice } from '../domain/convolution/scheduler';
   import { HOUR_MS, floorTo15MinUtc } from '../domain/pricing/time';
-  import { findCurrentSlot, tierForPrice, type PriceTier } from '../domain/horizon';
+  import { findCurrentSlot } from '../domain/horizon';
   import ApplianceGrid from './ApplianceGrid.svelte';
   import PriceLandscape from './PriceLandscape.svelte';
   import PriceChart from './PriceChart.svelte';
@@ -27,7 +27,6 @@
 
   let current = $derived(findCurrentSlot(slots, nowUtcMs));
   let currentSlot = $derived(current?.slot ?? null);
-  let tier = $derived<PriceTier>(currentSlot ? tierForPrice(currentSlot.totalInclVatDkkPerKwh) : 'normal');
 
   let next24hStats = $derived.by(() => {
     const start = floorTo15MinUtc(nowUtcMs);
@@ -54,13 +53,6 @@
 
     return { cheapest, priciest };
   });
-
-  const TIER_ADVICE: Record<PriceTier, string> = {
-    cheap: 'Sæt bare både opvask og tøjvask over.',
-    normal: 'Brug strømmen som du plejer, eller gem det tungeste til et billigere tidspunkt.',
-    expensive: 'Kan vasken vente til senere, er der pæne penge at spare.',
-    peak: 'Lad opvaskemaskinen tage en velfortjent lur til i nat.',
-  };
 
   let shiftables = $derived.by(() => {
     const planned: ShiftRecommendation[] = [];
@@ -137,7 +129,6 @@
       days={selectedDays}
       basisText={periodBasisText}
       priceNow={current.isLive ? currentSlot.totalInclVatDkkPerKwh : null}
-      {tier}
       {recommendations}
       {nowUtcMs}
       onDaysChange={(days) => (selectedDays = days)}
@@ -148,7 +139,6 @@
     <RunPlan
       recommendations={shiftables.planned}
       unplannable={shiftables.unplannable}
-      advice={current.isLive ? TIER_ADVICE[tier] : null}
       {nowUtcMs}
       onAddDevice={() => onEditDevice(null)}
     />

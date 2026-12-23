@@ -17,6 +17,28 @@ export function tierForPrice(price: number): PriceTier {
   return 'peak';
 }
 
+export interface CurveStop {
+  offset: number;
+  tier: PriceTier;
+}
+
+/**
+ * Gradient stops for a price curve, from its top (0) to its bottom (1), given where each limit sits.
+ * A limit at 0 is above the curve. It is left out, so the top never shows a level the price does not reach.
+ */
+export function curveStops(limitOffsets: Record<keyof typeof TIER_LIMITS, number>): CurveStop[] {
+  const BLEND = 0.04;
+  const limits: [number, PriceTier, PriceTier][] = [
+    [limitOffsets.expensive, 'peak', 'expensive'],
+    [limitOffsets.normal, 'expensive', 'normal'],
+    [limitOffsets.cheap, 'normal', 'cheap'],
+  ];
+  const stops = limits.flatMap(([offset, above, below]) =>
+    offset > 0 ? [{ offset, tier: above }, { offset: offset + BLEND, tier: below }] : [],
+  );
+  return stops.length > 0 ? stops : [{ offset: 0, tier: 'cheap' }];
+}
+
 /**
  * Finds the slot covering `nowUtcMs`. If prices have run out, returns the latest
  * known slot instead, and `isLive` is false so the UI can say so.

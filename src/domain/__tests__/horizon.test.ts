@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { findCurrentSlot, getHorizonTicks, selectHorizonSlots, tierForPrice } from '../horizon';
+import { curveStops, findCurrentSlot, getHorizonTicks, selectHorizonSlots, tierForPrice } from '../horizon';
 import { FIFTEEN_MIN_MS, HOUR_MS } from '../pricing/time';
 import type { PriceSlot } from '../types';
 
@@ -28,6 +28,14 @@ describe('Prislandskab (horizon)', () => {
     expect([-0.1, 1.19, 1.2, 2.19, 2.2, 3.19, 3.2].map(tierForPrice)).toEqual([
       'cheap', 'cheap', 'normal', 'normal', 'expensive', 'expensive', 'peak',
     ]);
+  });
+
+  test('kurven får kun farve efter de niveauer, prisen når', () => {
+    const tiers = (expensive: number, normal: number, cheap: number) =>
+      curveStops({ expensive, normal, cheap }).map((s) => s.tier);
+    expect(tiers(0.2, 0.5, 0.8)).toEqual(['peak', 'expensive', 'expensive', 'normal', 'normal', 'cheap']);
+    expect(tiers(0, 0.3, 0.7)).toEqual(['expensive', 'normal', 'normal', 'cheap']);
+    expect(tiers(0, 0, 0)).toEqual(['cheap']);
   });
 
   test('viser 3 timer tilbage og 24 timer frem, når morgendagens priser er kendt', () => {

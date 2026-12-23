@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ShiftRecommendation, ShiftStartOption } from '../domain/types';
   import { inferApplianceKind } from '../domain/devices/kind';
-  import { canStartNow } from '../domain/appliances';
-  import { TIER_LIMITS, tierForPrice, type PriceTier } from '../domain/horizon';
+  import { canStartNow, runTier } from '../domain/appliances';
+  import { TIER_LIMITS, curveStops, type PriceTier } from '../domain/horizon';
   import { FIFTEEN_MIN_MS, HOUR_MS, formatLocalTime, formatRelativeDay, getCopenhagenParts } from '../domain/pricing/time';
   import ApplianceArt from './ApplianceArt.svelte';
   import { fmtDkk, fmtDuration, fmtKwh } from './format';
@@ -35,7 +35,7 @@
   let endMs = $derived(start.startUtcMs + rec.durationMinutes * 60_000);
 
   // Cost per kWh of the whole run, so a run has the same colours as the price curve
-  let tier = $derived(tierForPrice(rec.cycleKwh > 0 ? start.totalCostDkk / rec.cycleKwh : 0));
+  let tier = $derived(runTier(start.totalCostDkk, rec.cycleKwh));
   let isNow = $derived(start.startUtcMs === rec.evaluatedAtUtcMs);
   let isCheapest = $derived(start.startUtcMs === rec.cheapestWindowStartUtcMs);
 
@@ -179,12 +179,9 @@
     <svg viewBox="0 0 {width} {HEIGHT}" {width} height={HEIGHT} aria-hidden="true">
       <defs>
         <linearGradient id="{uid}-run" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={geo.top} y2={CURVE_BOTTOM}>
-          <stop offset={geo.stops.expensive} stop-color="var(--color-peak-bar)" />
-          <stop offset={geo.stops.expensive + 0.04} stop-color="var(--color-expensive-bar)" />
-          <stop offset={geo.stops.normal} stop-color="var(--color-expensive-bar)" />
-          <stop offset={geo.stops.normal + 0.04} stop-color="var(--color-normal-bar)" />
-          <stop offset={geo.stops.cheap} stop-color="var(--color-normal-bar)" />
-          <stop offset={geo.stops.cheap + 0.04} stop-color="var(--color-cheap-bar)" />
+          {#each curveStops(geo.stops) as stop, i (i)}
+            <stop offset={stop.offset} stop-color="var(--color-{stop.tier}-bar)" />
+          {/each}
         </linearGradient>
         <clipPath id="{uid}-clip"><rect {width} height={HEIGHT} /></clipPath>
       </defs>
