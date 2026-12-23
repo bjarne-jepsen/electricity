@@ -1,4 +1,5 @@
 import type { Device, ShiftRecommendation } from './types';
+import { tierForPrice, type PriceTier } from './horizon';
 import { getCopenhagenParts } from './pricing/time';
 
 export interface PowerNow {
@@ -35,6 +36,40 @@ export function canStartNow(rec: ShiftRecommendation): boolean {
 /** The start time to suggest: now, unless there is a real saving in waiting */
 export function suggestedStartMs(rec: ShiftRecommendation): number {
   return canStartNow(rec) ? rec.startOptions[0].startUtcMs : rec.cheapestWindowStartUtcMs;
+}
+
+export interface TilePriceTiers {
+  now: PriceTier;
+  /** Same as now, unless waiting brings the price down to a lower level */
+  cheapest: PriceTier;
+}
+
+/** Price level of a run, from its average price per kWh, so it can be compared with the price curve */
+export function runTier(costDkk: number, cycleKwh: number): PriceTier {
+  return tierForPrice(cycleKwh > 0 ? costDkk / cycleKwh : 0);
+}
+
+/**
+ * The price levels behind a device's tile. A shiftable device goes from starting now to its
+ * cheapest time. Other devices only have a level while they are normally in use.
+ */
+export function tilePriceTiers(
+  device: Device,
+  rec: ShiftRecommendation | undefined,
+  priceNow: number | null,
+  nowUtcMs: number,
+): TilePriceTiers | null {
+  if (priceNow === null) return null;
+  if (device.category === 'shiftable') {
+    if (!rec) return null;
+    return {
+      now: runTier(rec.runNowCostDkk, rec.cycleKwh),
+      cheapest: runTier(rec.cheapestWindowCostDkk, rec.cycleKwh),
+    };
+  }
+  if (!estimatePowerNow(device, nowUtcMs).isOn) return null;
+  const now = tierForPrice(priceNow);
+  return { now, cheapest: now };
 }
 
 export interface TileInput {

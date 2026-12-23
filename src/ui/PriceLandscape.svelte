@@ -2,6 +2,7 @@
   import type { PriceSlot } from '../domain/types';
   import {
     TIER_LIMITS,
+    curveStops,
     getHorizonTicks,
     selectHorizonSlots,
     tierForPrice,
@@ -29,7 +30,6 @@
 
   interface TierVisual {
     label: string;
-    headline: string;
     /** Seconds per rotor revolution and per breeze pass */
     rotorSeconds: number;
     breezeSeconds: number;
@@ -42,7 +42,6 @@
   const TIER_VISUALS: Record<PriceTier, TierVisual> = {
     cheap: {
       label: 'Billig',
-      headline: 'Grøn medvind på nettet',
       rotorSeconds: 1.9,
       breezeSeconds: 2.4,
       breezeOpacity: 0.8,
@@ -52,7 +51,6 @@
     },
     normal: {
       label: 'Normal',
-      headline: 'Rolig hverdagspris',
       rotorSeconds: 4.8,
       breezeSeconds: 4.8,
       breezeOpacity: 0.45,
@@ -62,7 +60,6 @@
     },
     expensive: {
       label: 'Dyr',
-      headline: 'Strømmen er i den dyre ende',
       rotorSeconds: 10,
       breezeSeconds: 9,
       breezeOpacity: 0.15,
@@ -72,7 +69,6 @@
     },
     peak: {
       label: 'Spids',
-      headline: 'Rødglødende spidsbelastning',
       rotorSeconds: 26,
       breezeSeconds: 14,
       breezeOpacity: 0,
@@ -114,8 +110,8 @@
     return `I går ${time}`;
   });
 
-  let headline = $derived.by(() => {
-    if (!scrubbedSlot || !isLive) return visual.headline;
+  let comparison = $derived.by(() => {
+    if (!scrubbedSlot || !isLive) return null;
     const diff = shownPrice - currentSlot.totalInclVatDkkPerKwh;
     if (Math.abs(diff) < 0.005) return 'Samme pris som nu';
     return `${fmtDkk(Math.abs(diff))} ${diff < 0 ? 'billigere' : 'dyrere'} end nu`;
@@ -356,12 +352,9 @@
         y1={geo.gradientTop}
         y2={geo.landBottom}
       >
-        <stop offset={geo.stops.expensive} stop-color="var(--color-peak-bar)" />
-        <stop offset={geo.stops.expensive + 0.04} stop-color="var(--color-expensive-bar)" />
-        <stop offset={geo.stops.normal} stop-color="var(--color-expensive-bar)" />
-        <stop offset={geo.stops.normal + 0.04} stop-color="var(--color-normal-bar)" />
-        <stop offset={geo.stops.cheap} stop-color="var(--color-normal-bar)" />
-        <stop offset={geo.stops.cheap + 0.04} stop-color="var(--color-cheap-bar)" />
+        {#each curveStops(geo.stops) as stop, i (i)}
+          <stop offset={stop.offset} stop-color="var(--color-{stop.tier}-bar)" />
+        {/each}
       </linearGradient>
       <linearGradient
         id="landscapeGround"
@@ -371,7 +364,7 @@
         y1={geo.gradientTop}
         y2={geo.landBottom}
       >
-        <stop offset={geo.stops.expensive} stop-color="var(--color-peak-bar)" />
+        <stop offset={geo.stops.expensive} stop-color="var(--color-{geo.stops.expensive > 0 ? 'peak' : 'expensive'}-bar)" />
         <stop offset={(geo.stops.expensive + geo.stops.normal) / 2} stop-color="var(--color-expensive-bar)" />
         <stop offset={(geo.stops.normal + geo.stops.cheap) / 2} stop-color="var(--color-normal-bar)" />
         <stop offset={(geo.stops.cheap + 1) / 2} stop-color="var(--color-cheap-bar)" />
@@ -489,11 +482,13 @@
       <span class="display-num text-7xl font-bold leading-none" style="color: {ink};">{fmtNumber2(shownPrice)}</span>
       <span class="pb-1.5 text-sm leading-tight" style="color: var(--color-ink-muted);">kr./kWh<br />inkl. moms</span>
     </div>
-    <p class="mt-2 text-lg font-semibold leading-snug tracking-tight" style="color: var(--color-ink);">{headline}</p>
     {#if scrubbedSlot}
+      {#if comparison}
+        <p class="mt-2 text-lg font-semibold leading-snug tracking-tight" style="color: var(--color-ink);">{comparison}</p>
+      {/if}
       <button type="button" class="back-to-now" onclick={() => (scrubbedUtcMs = null)}>Tilbage til nu</button>
     {:else}
-      <p class="mt-1 text-sm" style="color: var(--color-ink-muted);">Træk langs kurven og se andre tider</p>
+      <p class="mt-2 text-sm" style="color: var(--color-ink-muted);">Træk langs kurven og se andre tider</p>
     {/if}
   </div>
 

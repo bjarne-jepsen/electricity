@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ShiftRecommendation } from '../domain/types';
-  import { suggestedStartMs } from '../domain/appliances';
+  import { runTier, suggestedStartMs } from '../domain/appliances';
   import { HOUR_MS } from '../domain/pricing/time';
   import RunPlanner from './RunPlanner.svelte';
   import { restWhenHidden } from './inView';
@@ -10,12 +10,11 @@
     recommendations: ShiftRecommendation[];
     /** Devices without enough known prices for a full run */
     unplannable: string[];
-    advice: string | null;
     nowUtcMs: number;
     onAddDevice: () => void;
   }
 
-  let { recommendations, unplannable, advice, nowUtcMs, onAddDevice }: Props = $props();
+  let { recommendations, unplannable, nowUtcMs, onAddDevice }: Props = $props();
 
   // Only holds times picked by hand. Everything else follows the suggested time as prices change.
   let picked = $state<Record<string, number>>({});
@@ -33,6 +32,7 @@
 
   let planCost = $derived(plan.reduce((sum, p) => sum + p.start.totalCostDkk, 0));
   let nowCost = $derived(plan.reduce((sum, p) => sum + p.rec.runNowCostDkk, 0));
+  let planKwh = $derived(plan.reduce((sum, p) => sum + p.rec.cycleKwh, 0));
   let scaleMax = $derived(Math.max(0.01, planCost, nowCost));
   let difference = $derived(nowCost - planCost);
 
@@ -47,10 +47,8 @@
 
 <section id="kan-udskydes" use:restWhenHidden>
   <h2 class="text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Hvornår bør du tænde?</h2>
-  {#if advice}
-    <p class="mt-1 text-sm" style="color: var(--color-ink-muted); max-width: var(--measure-prose);">
-      {advice}{#if recommendations.length > 0}{' '}Træk et apparat hen over døgnet, og se, hvad en kørsel koster.{/if}
-    </p>
+  {#if recommendations.length > 0}
+    <p class="mt-1 text-sm" style="color: var(--color-ink-muted);">Træk et apparat hen over døgnet, og se, hvad en kørsel koster.</p>
   {/if}
 
   {#if recommendations.length === 0 && unplannable.length === 0}
@@ -64,20 +62,16 @@
 
   {#if plan.length > 1}
     <div class="totals mt-5">
-      {#each [{ label: 'Alt nu', cost: nowCost, own: false }, { label: 'Din plan', cost: planCost, own: true }] as bar (bar.label)}
+      {#each [{ label: 'Alt nu', cost: nowCost }, { label: 'Din plan', cost: planCost }] as bar (bar.label)}
         <span>{bar.label}</span>
         <span class="bar-space" aria-hidden="true">
-          <span class="bar" class:own={bar.own} style="transform: scaleX({Math.max(0.01, bar.cost / scaleMax).toFixed(3)});"></span>
+          <span class="bar" style="transform: scaleX({Math.max(0.01, bar.cost / scaleMax).toFixed(3)}); background-color: var(--color-{runTier(bar.cost, planKwh)}-bar);"></span>
         </span>
         <strong>{fmtDkk(bar.cost)}</strong>
       {/each}
-      <p class="col-span-3 font-semibold" style="color: {difference >= 0.005 ? 'var(--color-cheap)' : 'var(--color-ink)'};">
-        {#if Math.abs(difference) < 0.005}
-          Din plan koster det samme som at starte alt nu.
-        {:else}
-          Din plan er {fmtDkk(Math.abs(difference))} {difference > 0 ? 'billigere' : 'dyrere'} end at starte alt nu.
-        {/if}
-      </p>
+      {#if Math.abs(difference) >= 0.005}
+        <p class="col-span-3 font-semibold">Din plan er {fmtDkk(Math.abs(difference))} {difference > 0 ? 'billigere' : 'dyrere'}.</p>
+      {/if}
     </div>
   {/if}
 
@@ -120,12 +114,7 @@
     display: block;
     height: 100%;
     border-radius: 0 4px 4px 0;
-    background-color: var(--color-turbine-mid);
     transform-origin: left;
-    transition: transform 320ms var(--ease-primary);
-  }
-
-  .bar.own {
-    background-color: var(--color-cheap-bar);
+    transition: transform 320ms var(--ease-primary), background-color 320ms ease;
   }
 </style>

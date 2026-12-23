@@ -4,12 +4,12 @@
   import type { Device, DevicePeriodEstimate, PeriodCostSummary, ShiftRecommendation } from '../domain/types';
   import { inferApplianceKind, type ApplianceKind } from '../domain/devices/kind';
   import { getCycleTotalKwh } from '../domain/devices/profiles';
-  import { canStartNow, estimatePowerNow, layoutBento } from '../domain/appliances';
-  import type { PriceTier } from '../domain/horizon';
+  import { canStartNow, estimatePowerNow, layoutBento, tilePriceTiers, type TilePriceTiers } from '../domain/appliances';
+  import { TIER_LIMITS, tierForPrice, type PriceTier } from '../domain/horizon';
   import { formatLocalTime } from '../domain/pricing/time';
   import ApplianceArt from './ApplianceArt.svelte';
   import { restWhenHidden } from './inView';
-  import { fmtDkk, fmtDkkPerKwh, fmtDkkShort, fmtKwh, fmtPercent, fmtWatts } from './format';
+  import { fmtDkk, fmtDkkPerKwh, fmtDkkShort, fmtKwh, fmtNumber2, fmtPercent, fmtWatts } from './format';
 
   interface Props {
     devices: Device[];
@@ -18,7 +18,6 @@
     basisText: string;
     /** Null when there is no price for right now */
     priceNow: number | null;
-    tier: PriceTier;
     recommendations: Map<string, ShiftRecommendation>;
     nowUtcMs: number;
     onDaysChange: (days: number) => void;
@@ -32,7 +31,6 @@
     days,
     basisText,
     priceNow,
-    tier,
     recommendations,
     nowUtcMs,
     onDaysChange,
@@ -59,9 +57,11 @@
     saving: number;
     kwh: number;
     isOn: boolean;
-    /** Shiftable, and no real saving in waiting */
-    canStart: boolean;
+    /** Null for a neutral tile */
+    tiers: TilePriceTiers | null;
     note: string;
+    /** When to start a shiftable device, on two lines in narrow tiles */
+    timing: [string, string] | null;
   }
 
   let width = $state(358);
@@ -78,31 +78,62 @@
   const sum = (list: DevicePeriodEstimate[], key: 'estimatedCostInclVatDkk' | 'smartSavingDkk' | 'estimatedKwh') =>
     list.reduce((total, row) => total + row[key], 0);
 
-  function canStart(deviceId: string): boolean {
-    const rec = recommendations.get(deviceId);
-    return rec !== undefined && canStartNow(rec);
+  const TIER_NAMES: Record<PriceTier, string> = { cheap: 'billig', normal: 'normal', expensive: 'dyr', peak: 'i spids' };
+
+  // Each limit is written where its level starts
+  const SCALE: { tier: PriceTier; label: string }[] = [
+    { tier: 'cheap', label: 'kr./kWh' },
+    { tier: 'normal', label: fmtNumber2(TIER_LIMITS.cheap) },
+    { tier: 'expensive', label: fmtNumber2(TIER_LIMITS.normal) },
+    { tier: 'peak', label: fmtNumber2(TIER_LIMITS.expensive) },
+  ];
+  const SCALE_TEXT =
+    `Strømmen er billig under ${fmtDkkPerKwh(TIER_LIMITS.cheap)}, normal under ${fmtNumber2(TIER_LIMITS.normal)}, ` +
+    `dyr under ${fmtNumber2(TIER_LIMITS.expensive)} og ellers i spids`;
+
+  function tiersFor(deviceId: string): TilePriceTiers | null {
+    const device = deviceById.get(deviceId);
+    return device ? tilePriceTiers(device, recommendations.get(deviceId), priceNow, nowUtcMs) : null;
   }
 
-  function noteFor(row: DevicePeriodEstimate): string {
-    const rec = recommendations.get(row.deviceId);
-    if (!rec) return fmtKwh(row.estimatedKwh);
-    if (canStartNow(rec)) return 'Start bare nu';
-    return `Billigst ${formatLocalTime(rec.cheapestWindowStartUtcMs)}`;
+  function timingFor(deviceId: string, tiers: TilePriceTiers | null): [string, string] | null {
+    const rec = recommendations.get(deviceId);
+    if (!rec) return null;
+    // A tile that changes colour always says when, even if the saving is only a few øre
+    if (canStartNow(rec) && tiers?.now === tiers?.cheapest) return ['Start', 'bare nu'];
+    return ['Nu →', formatLocalTime(rec.cheapestWindowStartUtcMs)];
+  }
+
+  function describe(view: TileView): string {
+    const parts = [`${view.name}: ${fmtDkk(view.cost)} ${ARIA_PERIOD[days]}`];
+    if (view.isOn) parts.push('bruger strøm nu');
+    if (view.tiers) parts.push(`strømmen er ${TIER_NAMES[view.tiers.now]} nu`);
+    const rec = recommendations.get(view.id);
+    if (rec && view.tiers && view.timing?.[0] !== 'Start') {
+      parts.push(`${TIER_NAMES[view.tiers.cheapest]} på det billigste tidspunkt kl. ${formatLocalTime(rec.cheapestWindowStartUtcMs)}`);
+    }
+    return parts.join(', ');
   }
 
   let views = $derived.by(() => {
-    const list: TileView[] = mainRows.map((row) => ({
-      id: row.deviceId,
-      name: row.deviceName,
-      kind: inferApplianceKind(row.deviceName),
-      cost: row.estimatedCostInclVatDkk,
-      saving: row.smartSavingDkk,
-      kwh: row.estimatedKwh,
-      isOn: power.get(row.deviceId)?.isOn ?? false,
-      canStart: canStart(row.deviceId),
-      note: noteFor(row),
-    }));
+    const list: TileView[] = mainRows.map((row) => {
+      const tiers = tiersFor(row.deviceId);
+      return {
+        id: row.deviceId,
+        name: row.deviceName,
+        kind: inferApplianceKind(row.deviceName),
+        cost: row.estimatedCostInclVatDkk,
+        saving: row.smartSavingDkk,
+        kwh: row.estimatedKwh,
+        isOn: power.get(row.deviceId)?.isOn ?? false,
+        tiers,
+        note: fmtKwh(row.estimatedKwh),
+        timing: timingFor(row.deviceId, tiers),
+      };
+    });
     if (restRows.length > 0) {
+      const isOn = restRows.some((row) => power.get(row.deviceId)?.isOn);
+      const now = priceNow === null ? null : tierForPrice(priceNow);
       list.push({
         id: REST_ID,
         name: `${restRows.length} andre`,
@@ -110,9 +141,10 @@
         cost: sum(restRows, 'estimatedCostInclVatDkk'),
         saving: sum(restRows, 'smartSavingDkk'),
         kwh: sum(restRows, 'estimatedKwh'),
-        isOn: restRows.some((row) => power.get(row.deviceId)?.isOn),
-        canStart: false,
+        isOn,
+        tiers: isOn && now ? { now, cheapest: now } : null,
         note: fmtKwh(sum(restRows, 'estimatedKwh')),
+        timing: null,
       });
     }
     return list;
@@ -176,7 +208,7 @@
     </div>
   {:else}
     <div class="layout">
-      <div class="overview" style="--tier: var(--color-{tier}-bar);">
+      <div class="overview">
         <div class="total">
           <p class="display-num total-cost">{fmtDkkShort(total.current)}</p>
           <p class="text-sm leading-snug" style="color: var(--color-ink-muted);">
@@ -192,43 +224,36 @@
             {@const tile = tileById.get(view.id)}
             {#if tile}
               {@const isSelected = selected?.id === view.id}
-              {@const isLive = view.isOn || view.canStart}
               {@const spacious = tile.height >= 136}
-              {@const savingShare = view.cost > 0 ? Math.min(1, view.saving / view.cost) : 0}
               {@const oneLine = tile.height < 114}
               <!-- In narrow tiles the drawing sits below the text, not beside it -->
-              {@const textHeight = tile.width >= 200 ? 24 : spacious ? 86 : oneLine ? 42 : 58}
+              {@const textHeight = tile.width >= (spacious ? 260 : 200) ? 24 : spacious ? 86 : oneLine ? 42 : 58}
               {@const artSize = Math.min(tile.height - GAP - 20 - textHeight, tile.width * 0.4, 96)}
-              {@const bestTime = spacious ? undefined : recommendations.get(view.id)?.cheapestWindowStartUtcMs}
               <button
                 type="button"
                 class="tile"
                 class:selected={isSelected}
+                class:priced={view.tiers !== null}
+                style:--now={view.tiers && `var(--color-${view.tiers.now}-bar)`}
+                style:--cheapest={view.tiers && `var(--color-${view.tiers.cheapest}-bar)`}
                 aria-pressed={isSelected}
-                aria-label="{view.name}: {fmtDkk(view.cost)} {ARIA_PERIOD[days]}{view.isOn ? ', bruger strøm nu' : ''}"
+                aria-label={describe(view)}
                 style="left: {tile.x}px; top: {tile.y}px; width: {tile.width - GAP}px; height: {tile.height - GAP}px;"
                 onclick={() => (selectedId = view.id)}
               >
-                {#if savingShare > 0.01}
-                  <span class="saving" style="height: {(savingShare * 100).toFixed(1)}%;"></span>
-                {/if}
-                {#if isLive}
-                  <span class="live"></span>
-                {/if}
-                <span class="tile-name" class:one-line={oneLine} class:beside-live={isLive}>{view.name}</span>
+                <span class="tile-name" class:one-line={oneLine}>{view.name}</span>
                 <span class="display-num tile-cost" class:large={spacious && tile.width >= 150}>{fmtDkkShort(view.cost)}</span>
                 {#if spacious}
-                  <span class="tile-note" class:good={recommendations.has(view.id)}>{view.note}</span>
-                {/if}
-                {#if bestTime !== undefined}
-                  <span class="tile-best">{#if view.canStart}Start<br />bare nu{:else}Billigst<br />{formatLocalTime(bestTime)}{/if}</span>
+                  <span class="tile-note" class:timing={view.timing}>{view.timing?.join(' ') ?? view.note}</span>
+                {:else if view.timing}
+                  <span class="tile-best">{view.timing[0]}{#if tile.width >= 170}{' '}{:else}<br />{/if}{view.timing[1]}</span>
                 {/if}
                 <span class="tile-art">
                   <ApplianceArt
                     kind={view.kind}
                     size={artSize}
-                    running={isLive || isSelected}
-                    glow={isLive ? 'var(--tier)' : undefined}
+                    running={view.isOn || isSelected}
+                    glow={view.tiers ? 'var(--now)' : undefined}
                   />
                 </span>
               </button>
@@ -236,10 +261,16 @@
           {/each}
         </div>
 
-        <ul class="legend">
-          <li><span class="live-key" aria-hidden="true"></span>Kører nu efter dine vaner, eller kan bare startes nu</li>
-          <li><span class="saving-key" aria-hidden="true"></span>Kan spares med timing</li>
-        </ul>
+        {#if priceNow !== null}
+          <div class="legend">
+            <div class="scale" role="img" aria-label={SCALE_TEXT}>
+              {#each SCALE as level (level.tier)}
+                <span style="--level: var(--color-{level.tier}-bar);">{level.label}</span>
+              {/each}
+            </div>
+            <p>Farven er strømprisen lige nu. Skifter den, er det til prisen på det billigste tidspunkt. Felter uden farve kører normalt ikke nu.</p>
+          </div>
+        {/if}
       </div>
 
       <div class="beside">
@@ -279,7 +310,7 @@
             {:else}
               {#if selected.saving >= 0.05}
                 <p class="mt-4 text-sm" style="color: var(--color-ink-muted);">
-                  <strong style="color: var(--color-cheap);">{fmtDkk(selected.saving)}</strong> kan spares, hvis du altid starter på dagens billigste tidspunkt.
+                  <strong style="color: var(--color-ink);">{fmtDkk(selected.saving)}</strong> kan spares, hvis du altid starter på dagens billigste tidspunkt.
                 </p>
               {/if}
               <div class="mt-4 flex flex-wrap gap-2">
@@ -293,7 +324,7 @@
         {/if}
 
         <p class="text-xs" style="color: var(--color-ink-muted);">
-          Lige nu bruger dine apparater ca. {fmtWatts(wattsNow)}{#if priceNow !== null}{' '}eller {fmtDkk((wattsNow / 1000) * priceNow)} i timen{/if}. Jo større felt, jo højere udgift. De mindste felter er tegnet lidt for store, så de kan læses. Beregnet ud fra {basisText}, i snit
+          Lige nu bruger dine apparater ca. {fmtWatts(wattsNow)}{#if priceNow !== null}{' '}eller {fmtDkk((wattsNow / 1000) * priceNow)} i timen{/if}. Beregnet ud fra {basisText}, i snit
           <span class="num">{fmtDkkPerKwh(summary.averagePriceInclVatDkkPerKwh)}</span>.
         </p>
       </div>
@@ -359,10 +390,11 @@
   .total-saving {
     display: block;
     font-weight: 600;
-    color: var(--color-cheap);
+    color: var(--color-ink);
   }
 
   .tiles {
+    --tint: 24%;
     position: relative;
   }
 
@@ -393,36 +425,11 @@
     box-shadow: inset 0 0 0 1px var(--color-ink);
   }
 
-  /* The device is in use, or may as well start. The colour is the price level right now */
-  .live,
-  .live-key {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background-color: var(--tier);
-  }
-
-  .live {
-    position: absolute;
-    top: 13px;
-    right: 12px;
-  }
-
-  .live::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    background-color: var(--tier);
-    animation: pulseBeacon 2.8s ease-out infinite;
-  }
-
-  .saving {
-    position: absolute;
-    inset: auto 0 0;
-    border-top: 1px solid var(--color-cheap-border);
-    background-color: var(--color-cheap-bg);
-    transition: height 500ms var(--ease-primary);
+  /* Text sits on the tile, so the colour is mixed into the surface and stays pale */
+  .tile.priced {
+    --now-bg: color-mix(in srgb, var(--now) var(--tint), var(--color-surface));
+    --cheapest-bg: color-mix(in srgb, var(--cheapest) var(--tint), var(--color-surface));
+    background-image: linear-gradient(100deg, var(--now-bg) 25%, var(--cheapest-bg) 75%);
   }
 
   .tile-name,
@@ -439,11 +446,6 @@
     font-weight: 600;
     line-height: 1.25;
     font-variant-numeric: tabular-nums;
-    color: var(--color-cheap);
-  }
-
-  .tile-name.beside-live {
-    padding-right: 14px;
   }
 
   .tile-name {
@@ -483,9 +485,9 @@
     color: var(--color-ink-muted);
   }
 
-  .tile-note.good {
+  .tile-note.timing {
     font-weight: 600;
-    color: var(--color-cheap);
+    color: var(--color-ink);
   }
 
   .tile-art {
@@ -501,26 +503,37 @@
   }
 
   .legend {
-    display: grid;
-    gap: 0.375rem;
-    margin-top: 0.875rem;
+    margin-top: 1rem;
     font-size: 0.8125rem;
     color: var(--color-ink-muted);
   }
 
-  .legend li {
+  .scale {
     display: grid;
-    grid-template-columns: 12px 1fr;
-    align-items: center;
-    gap: 0.5rem;
+    grid-template-columns: repeat(4, 1fr);
+    margin-bottom: 0.5rem;
+    font-variant-numeric: tabular-nums;
   }
 
-  .saving-key {
-    width: 12px;
-    height: 12px;
-    border: 1px solid var(--color-cheap-border);
-    border-radius: 3px;
-    background-color: var(--color-cheap-bg);
+  .scale span {
+    position: relative;
+    padding-top: 14px;
+  }
+
+  .scale span::before {
+    content: '';
+    position: absolute;
+    inset: 0 1px auto;
+    height: 8px;
+    background-color: var(--level);
+  }
+
+  .scale span:first-child::before {
+    border-radius: 4px 0 0 4px;
+  }
+
+  .scale span:last-child::before {
+    border-radius: 0 4px 4px 0;
   }
 
   .detail {

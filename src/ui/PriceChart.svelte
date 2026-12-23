@@ -2,7 +2,7 @@
   import type { Device, HouseholdTariffConfig, PriceSlot, ShiftableCycleDevice } from '../domain/types';
   import { getCycleTotalKwh } from '../domain/devices/profiles';
   import { formatLocalDate, formatLocalTime, formatRelativeDay, getCopenhagenParts } from '../domain/pricing/time';
-  import { TIER_LIMITS, tierForPrice, type PriceTier } from '../domain/horizon';
+  import { tierForPrice } from '../domain/horizon';
   import { fmtDkk, fmtDkkPerKwh, fmtNumber2 } from './format';
 
   interface Props {
@@ -84,13 +84,6 @@
   });
 
   let selectedIdx = $state<number | null>(null);
-
-  const LEGEND: { tier: PriceTier; label: string }[] = [
-    { tier: 'cheap', label: `Billig, under ${fmtDkk(TIER_LIMITS.cheap)}` },
-    { tier: 'normal', label: 'Normal' },
-    { tier: 'expensive', label: `Dyr, over ${fmtDkk(TIER_LIMITS.normal)}` },
-    { tier: 'peak', label: `Spids, over ${fmtDkk(TIER_LIMITS.expensive)}` },
-  ];
 
   const LEFT_PAD = 42;
   const CHART_TOP = 24;
@@ -336,7 +329,7 @@
               stroke-width={bar.isNow ? 1.8 : isSelected ? 1.3 : 0}
             />
             {#if bar.isCheapest}
-              <circle cx={x + BAR_W / 2} cy={Math.max(16, y - 6)} r="3.2" fill="var(--color-cheap-bar)" />
+              <circle cx={x + BAR_W / 2} cy={Math.max(16, y - 6)} r="3.2" fill={barColor(bar.totalInclVat)} />
             {/if}
             {#if bar.isNow}
               <circle
@@ -366,15 +359,6 @@
         {/each}
       </svg>
     </div>
-
-    <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs" style="color: var(--color-ink-muted);">
-      {#each LEGEND as item (item.tier)}
-        <li class="inline-flex items-center gap-1.5">
-          <span class="h-2.5 w-2.5 rounded-full" style="background-color: var(--color-{item.tier}-bar);"></span>
-          {item.label}
-        </li>
-      {/each}
-    </ul>
 
     {#if activeBar}
       <div class="readout" aria-live="polite">
