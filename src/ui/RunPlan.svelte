@@ -11,16 +11,22 @@
     /** Devices without enough known prices for a full run */
     unplannable: string[];
     nowUtcMs: number;
-    onAddDevice: () => void;
+    /** Shown first */
+    focusDeviceId: string;
   }
 
-  let { recommendations, unplannable, nowUtcMs, onAddDevice }: Props = $props();
+  let { recommendations, unplannable, nowUtcMs, focusDeviceId }: Props = $props();
 
   // Only holds times picked by hand. Everything else follows the suggested time as prices change.
   let picked = $state<Record<string, number>>({});
 
+  let ordered = $derived([
+    ...recommendations.filter((rec) => rec.deviceId === focusDeviceId),
+    ...recommendations.filter((rec) => rec.deviceId !== focusDeviceId),
+  ]);
+
   let plan = $derived(
-    recommendations.map((rec) => {
+    ordered.map((rec) => {
       const wanted = picked[rec.deviceId] ?? suggestedStartMs(rec);
       const start =
         rec.startOptions.find((o) => o.startUtcMs === wanted) ??
@@ -49,15 +55,6 @@
   <h2 class="text-2xl font-semibold tracking-tight" style="color: var(--color-ink);">Hvornår bør du tænde?</h2>
   {#if recommendations.length > 0}
     <p class="mt-1 text-sm" style="color: var(--color-ink-muted);">Træk et apparat hen over døgnet, og se, hvad en kørsel koster.</p>
-  {/if}
-
-  {#if recommendations.length === 0 && unplannable.length === 0}
-    <div class="card mt-5 flex flex-col items-start gap-4 p-5">
-      <p class="text-sm" style="color: var(--color-ink-muted);">
-        Du har ingen aktive apparater, der kan udskydes. Det er fx vaskemaskine, opvaskemaskine og elbil.
-      </p>
-      <button type="button" class="btn-primary px-4 py-2 text-sm" onclick={onAddDevice}>Tilføj apparat</button>
-    </div>
   {/if}
 
   {#if plan.length > 1}

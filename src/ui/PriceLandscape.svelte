@@ -6,15 +6,11 @@
     getHorizonTicks,
     selectHorizonSlots,
     tierForPrice,
+    type HourPrice,
     type PriceTier,
   } from '../domain/horizon';
   import { FIFTEEN_MIN_MS, HOUR_MS, formatLocalTime, getCopenhagenParts } from '../domain/pricing/time';
   import { fmtDkk, fmtDkkPerKwh, fmtNumber2 } from './format';
-
-  interface HourPrice {
-    hourUtcMs: number;
-    price: number;
-  }
 
   interface Props {
     slots: PriceSlot[];
@@ -24,9 +20,11 @@
     nowUtcMs: number;
     cheapest: HourPrice | null;
     priciest: HourPrice | null;
+    /** Opens the hourly prices at the time shown */
+    onOpenPrices: (slotStartUtcMs: number) => void;
   }
 
-  let { slots, currentSlot, isLive, nowUtcMs, cheapest, priciest }: Props = $props();
+  let { slots, currentSlot, isLive, nowUtcMs, cheapest, priciest, onOpenPrices }: Props = $props();
 
   interface TierVisual {
     label: string;
@@ -120,7 +118,8 @@
   // Everything is drawn in real pixels, so text and strokes keep their size on every screen
   let geo = $derived.by(() => {
     const isWide = width >= 640;
-    const landTop = height * 0.55;
+    // Never so high that the pin's pill covers the price
+    const landTop = Math.max(height * 0.55, isWide ? 0 : 244);
     const landBottom = height - 72;
     const prices = points.map((s) => s.totalInclVatDkkPerKwh);
     const min = Math.min(0, ...prices);
@@ -472,23 +471,33 @@
   </svg>
 
   <div class="readout">
-    <div class="flex items-center gap-2 text-sm font-medium" style="color: var(--color-ink-muted);">
-      <span>{shownTimeLabel}</span>
-      <span class="rounded-full px-2 py-0.5 text-xs font-semibold" style="background-color: var(--color-{tier}-bg); color: {ink};">
-        {visual.label}
+    <button type="button" class="price" onclick={() => onOpenPrices(shownSlot.slotStartUtcMs)}>
+      <span class="flex items-center gap-2 text-sm font-medium" style="color: var(--color-ink-muted);">
+        <span>{shownTimeLabel}</span>
+        <span class="rounded-full px-2 py-0.5 text-xs font-semibold" style="background-color: var(--color-{tier}-bg); color: {ink};">
+          {visual.label}
+        </span>
       </span>
-    </div>
-    <div class="mt-1 flex items-end gap-2">
-      <span class="display-num text-7xl font-bold leading-none" style="color: {ink};">{fmtNumber2(shownPrice)}</span>
-      <span class="pb-1.5 text-sm leading-tight" style="color: var(--color-ink-muted);">kr./kWh<br />inkl. moms</span>
-    </div>
+      <span class="mt-1 flex items-end gap-2">
+        <span class="display-num text-7xl font-bold leading-none" style="color: {ink};">{fmtNumber2(shownPrice)}</span>
+        <span class="pb-1 text-sm leading-snug" style="color: var(--color-ink-muted);">
+          kr./kWh inkl. moms
+          <span class="more">
+            Se timepriser
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m9 5 7 7-7 7" />
+            </svg>
+          </span>
+        </span>
+      </span>
+    </button>
     {#if scrubbedSlot}
-      {#if comparison}
-        <p class="mt-2 text-lg font-semibold leading-snug tracking-tight" style="color: var(--color-ink);">{comparison}</p>
-      {/if}
-      <button type="button" class="back-to-now" onclick={() => (scrubbedUtcMs = null)}>Tilbage til nu</button>
-    {:else}
-      <p class="mt-2 text-sm" style="color: var(--color-ink-muted);">Træk langs kurven og se andre tider</p>
+      <div class="flex flex-wrap items-center gap-x-4">
+        {#if comparison}
+          <p class="text-base font-semibold tracking-tight" style="color: var(--color-ink);">{comparison}</p>
+        {/if}
+        <button type="button" class="back-to-now" onclick={() => (scrubbedUtcMs = null)}>Tilbage til nu</button>
+      </div>
     {/if}
   </div>
 
@@ -510,13 +519,13 @@
 </section>
 
 <style>
-  /* Fills the phone screen down to the tab bar, with a glimpse of what comes next */
+  /* On phones it grows to fill the space that OverviewTab gives it */
   .landscape {
     position: relative;
     overflow: hidden;
-    height: clamp(460px, calc(100svh - 116px), 700px);
+    flex: 1 0 430px;
+    max-height: 700px;
     margin-inline: -1rem;
-    margin-top: calc(-1 * var(--app-header-height));
   }
 
   .readout {
@@ -525,6 +534,22 @@
     left: 1rem;
     right: 1rem;
     pointer-events: none;
+  }
+
+  .price {
+    display: block;
+    pointer-events: auto;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .more {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    font-weight: 600;
+    color: var(--color-ink);
   }
 
   .back-to-now {
@@ -576,9 +601,9 @@
 
   @media (min-width: 768px) {
     .landscape {
-      height: clamp(380px, calc(100svh - 160px), 540px);
+      flex: none;
+      height: clamp(380px, calc(100svh - 300px), 540px);
       margin-inline: 0;
-      margin-top: 0;
       border: 1px solid var(--border-hairline);
       border-radius: var(--radius-card);
     }

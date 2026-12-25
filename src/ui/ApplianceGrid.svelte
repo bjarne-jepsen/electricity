@@ -20,6 +20,7 @@
     priceNow: number | null;
     recommendations: Map<string, ShiftRecommendation>;
     nowUtcMs: number;
+    selectedId: string | null;
     onDaysChange: (days: number) => void;
     onFindTime: (deviceId: string) => void;
     onEditDevice: (deviceId: string | null) => void;
@@ -33,6 +34,7 @@
     priceNow,
     recommendations,
     nowUtcMs,
+    selectedId = $bindable(),
     onDaysChange,
     onFindTime,
     onEditDevice,
@@ -65,7 +67,6 @@
   }
 
   let width = $state(358);
-  let selectedId = $state<string | null>(null);
 
   let deviceById = $derived(new Map(devices.map((d) => [d.id, d])));
   let rows = $derived(summary.byDevice);

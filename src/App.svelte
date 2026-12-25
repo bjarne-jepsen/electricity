@@ -8,6 +8,8 @@
   } from './domain/types';
   import { buildPriceSlots } from './domain/pricing/tariffEngine';
   import { HOUR_MS } from './domain/pricing/time';
+  import { planShiftables } from './domain/appliances';
+  import { findCurrentSlot, findHourExtremes } from './domain/horizon';
   import {
     DEFAULT_HOUSEHOLD_CONFIG,
     deleteDevice,
@@ -18,11 +20,23 @@
   } from './data/db';
   import { fetchAllTariffs, fetchSpotPrices } from './data/energiDataService';
   import OverviewTab from './ui/OverviewTab.svelte';
+  import DetailPage from './ui/DetailPage.svelte';
+  import DeviceCosts from './ui/DeviceCosts.svelte';
+  import PriceChart from './ui/PriceChart.svelte';
+  import RunPlan from './ui/RunPlan.svelte';
   import DevicesTab from './ui/DevicesTab.svelte';
   import CalibrationTab from './ui/CalibrationTab.svelte';
   import SettingsTab from './ui/SettingsTab.svelte';
 
   type TabId = 'overview' | 'devices' | 'calibration' | 'settings';
+  /** A page one step below a tab */
+  type Detail = { page: 'prices'; slotStartUtcMs: number } | { page: 'plan'; deviceId: string };
+  /** Kept in the browser history, so the phone's back gesture closes a detail page */
+  interface View {
+    tab: TabId;
+    detail: Detail | null;
+    scrollY: number;
+  }
   type ThemeMode = 'light' | 'dark';
 
   const TABS: { id: TabId; label: string; icon: string }[] = [
@@ -32,9 +46,12 @@
     { id: 'settings', label: 'Indstillinger', icon: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4' },
   ];
 
-  let activeTab = $state<TabId>('overview');
-  /** Device to open in the form when switching to the device tab. Null opens an empty form */
-  let deviceToEdit = $state<string | null | undefined>(undefined);
+  let view = $state.raw<View>({ tab: 'overview', detail: null, scrollY: 0 });
+  let activeTab = $derived(view.tab);
+  /** Opens the form on the device tab. A null id opens an empty form */
+  let formRequest = $state.raw<{ deviceId: string | null } | null>(null);
+  let costDays = $state(30);
+  let costDeviceId = $state<string | null>(null);
   let theme = $state<ThemeMode>('light');
   let config = $state<HouseholdTariffConfig>({ ...DEFAULT_HOUSEHOLD_CONFIG });
   let devices = $state<Device[]>([]);
@@ -60,8 +77,12 @@
     allPriceSlots.filter((s) => s.slotStartUtcMs >= nowUtcMs - 24 * HOUR_MS),
   );
 
+  let current = $derived(findCurrentSlot(livePriceSlots, nowUtcMs));
+  let extremes = $derived(findHourExtremes(livePriceSlots, nowUtcMs));
+  let plan = $derived(planShiftables(devices, livePriceSlots, nowUtcMs));
+
   // The landscape comes first on the overview, so it shows warnings below itself
-  let showsLandscape = $derived(activeTab === 'overview' && livePriceSlots.length > 0);
+  let showsLandscape = $derived(activeTab === 'overview' && !view.detail && current !== null);
 
   let enabledDeviceCount = $derived(devices.filter((d) => d.enabled).length);
 
@@ -137,7 +158,28 @@
     applyTheme(theme === 'light' ? 'dark' : 'light');
   }
 
+  async function showView(next: View) {
+    view = next;
+    await tick();
+    window.scrollTo({ top: next.scrollY, behavior: 'instant' });
+  }
+
+  function handlePopState(e: PopStateEvent) {
+    formRequest = null;
+    void showView((e.state as View | null) ?? { tab: 'overview', detail: null, scrollY: 0 });
+  }
+
+  function openDetail(detail: Detail) {
+    formRequest = null;
+    history.replaceState({ ...view, scrollY: window.scrollY }, '');
+    const next: View = { tab: view.tab, detail, scrollY: 0 };
+    history.pushState(next, '');
+    void showView(next);
+  }
+
   onMount(() => {
+    history.scrollRestoration = 'manual';
+    history.replaceState(view, '');
     try {
       const saved = localStorage.getItem('stromoverblik_theme');
       if (saved === 'dark' || saved === 'light') {
@@ -155,16 +197,21 @@
     return () => clearInterval(timer);
   });
 
-  async function openTab(id: TabId) {
-    deviceToEdit = undefined;
-    activeTab = id;
-    await tick();
-    window.scrollTo({ top: 0, behavior: 'instant' });
+  function openTab(id: TabId) {
+    if (view.detail && view.tab === id) {
+      history.back();
+      return;
+    }
+    formRequest = null;
+    const next: View = { tab: id, detail: null, scrollY: 0 };
+    history.replaceState(next, '');
+    void showView(next);
   }
 
-  function editDevice(id: string | null) {
-    deviceToEdit = id;
-    activeTab = 'devices';
+  async function editDevice(deviceId: string | null) {
+    if (view.tab !== 'devices') openTab('devices');
+    await tick();
+    formRequest = { deviceId };
   }
 
   async function handleSaveConfig(next: HouseholdTariffConfig) {
@@ -188,6 +235,8 @@
     devices = await loadDevices();
   }
 </script>
+
+<svelte:window onpopstate={handlePopState} />
 
 <a href="#main-content" class="skip-link">Spring til hovedindhold</a>
 
@@ -323,18 +372,66 @@
   {/if}
 
   <main id="main-content" class="flex-1" class:pt-4={!showsLandscape}>
-    {#if activeTab === 'overview'}
+    {#if view.detail}
+      <DetailPage backLabel={TABS.find((t) => t.id === activeTab)?.label ?? ''} onBack={() => history.back()}>
+        {#if view.detail.page === 'prices'}
+          <PriceChart
+            slots={livePriceSlots}
+            {devices}
+            {config}
+            {nowUtcMs}
+            cheapestHourUtcMs={extremes?.cheapest.hourUtcMs ?? null}
+            initialUtcMs={view.detail.slotStartUtcMs}
+          />
+        {:else}
+          <RunPlan
+            recommendations={plan.planned}
+            unplannable={plan.unplannable}
+            {nowUtcMs}
+            focusDeviceId={view.detail.deviceId}
+          />
+        {/if}
+      </DetailPage>
+    {:else if activeTab === 'overview'}
       {#if loading && livePriceSlots.length === 0}
         <div class="flex min-h-[60svh] flex-col items-center justify-center p-8 text-center">
           <div class="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-t-transparent" style="border-color: var(--border-strong); border-top-color: var(--color-ink);"></div>
           <p class="text-sm font-medium" style="color: var(--color-ink);">Henter friske elpriser og tariffer…</p>
           <p class="mt-1 text-xs" style="color: var(--color-ink-muted);">Forbinder til Energi Data Service ({config.priceArea})</p>
         </div>
+      {:else if current}
+        <OverviewTab
+          slots={livePriceSlots}
+          {current}
+          {extremes}
+          {plan}
+          {nowUtcMs}
+          warning={errorMsg}
+          onOpenPrices={(slotStartUtcMs) => openDetail({ page: 'prices', slotStartUtcMs })}
+          onOpenPlan={(deviceId) => openDetail({ page: 'plan', deviceId })}
+          onAddDevice={() => editDevice(null)}
+        />
       {:else}
-        <OverviewTab slots={livePriceSlots} historicalSlots={allPriceSlots} {devices} {config} {nowUtcMs} warning={errorMsg} onEditDevice={editDevice} />
+        <p class="text-sm" style="color: var(--color-ink-muted);">Ingen prisdata tilgængelig endnu.</p>
       {/if}
     {:else if activeTab === 'devices'}
-      <DevicesTab {devices} openFormFor={deviceToEdit} onSave={handleSaveDevice} onDelete={handleDeleteDevice} />
+      <div class="space-y-12 md:space-y-14">
+        {#if allPriceSlots.length > 0}
+          <DeviceCosts
+            slots={livePriceSlots}
+            historicalSlots={allPriceSlots}
+            {devices}
+            priceNow={current?.isLive ? current.slot.totalInclVatDkkPerKwh : null}
+            recommendations={plan.planned}
+            {nowUtcMs}
+            bind:selectedDays={costDays}
+            bind:selectedId={costDeviceId}
+            onFindTime={(deviceId) => openDetail({ page: 'plan', deviceId })}
+            onEditDevice={editDevice}
+          />
+        {/if}
+        <DevicesTab {devices} {formRequest} onSave={handleSaveDevice} onDelete={handleDeleteDevice} />
+      </div>
     {:else if activeTab === 'calibration'}
       <CalibrationTab {config} {devices} {gridTariffRecords} {energinetTariffRecords} />
     {:else}

@@ -74,6 +74,7 @@
 
   /* Phone shell */
   --app-header-height: 56px;
+  --tab-bar-height: 61px;
 
   /* Spacing & Motion */
   --space-section: 2.25rem;
@@ -244,7 +245,7 @@ h1, h2, h3, h4 {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-height: 60px;
+  min-height: calc(var(--tab-bar-height) - 1px);
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--color-ink-muted);
