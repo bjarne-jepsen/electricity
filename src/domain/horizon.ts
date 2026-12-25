@@ -71,6 +71,37 @@ export function selectHorizonSlots(slots: PriceSlot[], nowUtcMs: number): PriceS
   return known.filter((s) => s.slotStartUtcMs >= startMs);
 }
 
+export interface HourPrice {
+  hourUtcMs: number;
+  price: number;
+}
+
+export interface HourExtremes {
+  cheapest: HourPrice;
+  priciest: HourPrice;
+}
+
+/** The cheapest and dearest hour in the next 24 hours, by average price. Null when no prices are known. */
+export function findHourExtremes(slots: PriceSlot[], nowUtcMs: number): HourExtremes | null {
+  const start = floorTo15MinUtc(nowUtcMs);
+  const pricesByHour = new Map<number, number[]>();
+  for (const s of slots) {
+    if (s.slotStartUtcMs < start || s.slotStartUtcMs >= start + LOOKAHEAD_MS) continue;
+    const hourUtcMs = Math.floor(s.slotStartUtcMs / HOUR_MS) * HOUR_MS;
+    pricesByHour.set(hourUtcMs, [...(pricesByHour.get(hourUtcMs) ?? []), s.totalInclVatDkkPerKwh]);
+  }
+
+  let extremes: HourExtremes | null = null;
+  for (const [hourUtcMs, prices] of pricesByHour) {
+    const hour = { hourUtcMs, price: prices.reduce((a, b) => a + b, 0) / prices.length };
+    extremes = {
+      cheapest: extremes && extremes.cheapest.price <= hour.price ? extremes.cheapest : hour,
+      priciest: extremes && extremes.priciest.price >= hour.price ? extremes.priciest : hour,
+    };
+  }
+  return extremes;
+}
+
 export interface HorizonTick {
   utcMs: number;
   localHour: number;

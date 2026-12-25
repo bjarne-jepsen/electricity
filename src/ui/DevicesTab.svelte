@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import type { Device, DeviceCategory } from '../domain/types';
   import {
     CYCLE_PROFILE_TEMPLATES,
@@ -10,13 +10,13 @@
 
   interface Props {
     devices: Device[];
-    /** Opens the form straight away: a device id to edit it, null for a new device */
-    openFormFor?: string | null;
+    /** Opens the form each time a new object arrives: a device id to edit it, null for a new device */
+    formRequest?: { deviceId: string | null } | null;
     onSave: (device: Device) => Promise<void>;
     onDelete: (id: string) => Promise<void>;
   }
 
-  let { devices, openFormFor, onSave, onDelete }: Props = $props();
+  let { devices, formRequest = null, onSave, onDelete }: Props = $props();
 
   let formSection = $state<HTMLElement | null>(null);
   let editingId = $state<string | null>(null);
@@ -115,11 +115,15 @@
     formSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  onMount(() => {
-    if (openFormFor === undefined) return;
-    const device = devices.find((d) => d.id === openFormFor);
-    if (device) startEdit(device);
-    formSection?.scrollIntoView({ behavior: 'instant', block: 'start' });
+  $effect(() => {
+    if (!formRequest) return;
+    const { deviceId } = formRequest;
+    untrack(() => {
+      const device = devices.find((d) => d.id === deviceId);
+      if (device) startEdit(device);
+      else resetForm();
+      formSection?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    });
   });
 
   async function handleSubmit(e: SubmitEvent) {

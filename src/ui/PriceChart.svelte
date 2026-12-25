@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Device, HouseholdTariffConfig, PriceSlot, ShiftableCycleDevice } from '../domain/types';
   import { getCycleTotalKwh } from '../domain/devices/profiles';
   import { formatLocalDate, formatLocalTime, formatRelativeDay, getCopenhagenParts } from '../domain/pricing/time';
@@ -11,9 +12,11 @@
     config: HouseholdTariffConfig;
     nowUtcMs: number;
     cheapestHourUtcMs?: number | null;
+    /** A time in the hour to show first. The current hour when left out */
+    initialUtcMs?: number;
   }
 
-  let { slots, devices, config, nowUtcMs, cheapestHourUtcMs = null }: Props = $props();
+  let { slots, devices, config, nowUtcMs, cheapestHourUtcMs = null, initialUtcMs }: Props = $props();
 
   interface HourlyBar {
     hourStartUtcMs: number;
@@ -83,7 +86,13 @@
     return bars.sort((a, b) => a.hourStartUtcMs - b.hourStartUtcMs);
   });
 
-  let selectedIdx = $state<number | null>(null);
+  const firstHourUtcMs = untrack(() => initialUtcMs && Math.floor(initialUtcMs / 3600000) * 3600000);
+  let selectedIdx = $state<number | null>(
+    untrack(() => {
+      const idx = hourlyBars.findIndex((b) => b.hourStartUtcMs === firstHourUtcMs);
+      return idx < 0 || hourlyBars[idx].isNow ? null : idx;
+    }),
+  );
 
   const LEFT_PAD = 42;
   const CHART_TOP = 24;
@@ -177,10 +186,11 @@
 
   let scroller = $state<HTMLElement | null>(null);
 
-  // Bring the current hour, into view on narrow screens
+  // Bring the hour shown first into view on narrow screens
   let focusX = $derived.by(() => {
-    const nowIdx = hourlyBars.findIndex((b) => b.isNow);
-    return nowIdx < 0 ? 0 : LEFT_PAD + nowIdx * BAR_STEP;
+    const pickedIdx = hourlyBars.findIndex((b) => b.hourStartUtcMs === firstHourUtcMs);
+    const idx = pickedIdx < 0 ? hourlyBars.findIndex((b) => b.isNow) : pickedIdx;
+    return idx < 0 ? 0 : LEFT_PAD + idx * BAR_STEP;
   });
 
   $effect(() => {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { Device, ShiftRecommendation } from '../types';
+import type { Device, PriceSlot, ShiftRecommendation } from '../types';
 import { inferApplianceKind } from '../devices/kind';
-import { estimatePowerNow, layoutBento, suggestedStartMs, tilePriceTiers } from '../appliances';
-import { copenhagenWallClockToUtcMs } from '../pricing/time';
+import { describeStart, estimatePowerNow, layoutBento, planShiftables, suggestedStartMs, tilePriceTiers } from '../appliances';
+import { FIFTEEN_MIN_MS, copenhagenWallClockToUtcMs } from '../pricing/time';
 
 const at = (hour: number, minute = 0) => copenhagenWallClockToUtcMs(2026, 12, 22, hour, minute);
 
@@ -153,5 +153,46 @@ describe('tilePriceTiers', () => {
     expect(tilePriceTiers(tv, undefined, null, at(20))).toBeNull();
     expect(tilePriceTiers(dishwasher, undefined, 2.5, at(20))).toBeNull();
     expect(tilePriceTiers(dishwasher, run(2, 1), null, at(20))).toBeNull();
+  });
+});
+
+describe('describeStart', () => {
+  const rec = (startMs: number, potentialSavingDkk = 2) =>
+    ({ cheapestWindowStartUtcMs: startMs, potentialSavingDkk }) as ShiftRecommendation;
+  const tomorrow = (hour: number, minute = 0) => copenhagenWallClockToUtcMs(2026, 12, 23, hour, minute);
+
+  test('says to start now when waiting saves only a few øre', () => {
+    expect(describeStart(rec(at(23), 0.1), at(12))).toBe('Start bare nu');
+  });
+
+  test('gives just the time for later today and the coming night', () => {
+    expect(describeStart(rec(at(23)), at(12))).toBe('Vent til 23:00');
+    expect(describeStart(rec(tomorrow(2)), at(12))).toBe('Vent til 02:00');
+  });
+
+  test('says i morgen when the time alone could be misread', () => {
+    expect(describeStart(rec(tomorrow(13)), at(14))).toBe('Vent til i morgen 13:00');
+    expect(describeStart(rec(tomorrow(0, 45)), at(1))).toBe('Vent til i morgen 00:45');
+  });
+});
+
+describe('planShiftables', () => {
+  const device = (id: string, quarters: number, enabled = true): Device => ({
+    id,
+    name: id,
+    category: 'shiftable',
+    enabled,
+    profileKwhPer15Min: Array(quarters).fill(1),
+    cyclesPerWeek: 1,
+  });
+  const slots = [3, 3, 1, 1].map(
+    (price, i) => ({ slotStartUtcMs: at(12) + i * FIFTEEN_MIN_MS, totalInclVatDkkPerKwh: price }) as PriceSlot,
+  );
+
+  test('sorts by saving, and lists devices that need more prices', () => {
+    const devices = [device('kort', 1), device('lang', 2), device('for lang', 5), device('slukket', 1, false)];
+    const plan = planShiftables([...devices, behavioral(19, 3)], slots, at(12));
+    expect(plan.planned.map((r) => r.deviceId)).toEqual(['lang', 'kort']);
+    expect(plan.unplannable).toEqual(['for lang']);
   });
 });

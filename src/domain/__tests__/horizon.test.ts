@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { curveStops, findCurrentSlot, getHorizonTicks, selectHorizonSlots, tierForPrice } from '../horizon';
+import { curveStops, findCurrentSlot, findHourExtremes, getHorizonTicks, selectHorizonSlots, tierForPrice } from '../horizon';
 import { FIFTEEN_MIN_MS, HOUR_MS } from '../pricing/time';
 import type { PriceSlot } from '../types';
 
@@ -66,5 +66,30 @@ describe('Prislandskab (horizon)', () => {
   test('tidsmærker følger dansk tid og rummer midnat', () => {
     const slots = makeSlots('2026-12-22T12:15:00Z', '2026-12-23T15:15:00Z');
     expect(getHorizonTicks(slots).map((t) => t.localHour)).toEqual([18, 0, 6, 12]);
+  });
+});
+
+describe('findHourExtremes', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const slotsWith = (hourPrices: number[], fromHour = 0) =>
+    hourPrices.flatMap((price, h) =>
+      [0, 1, 2, 3].map(
+        (q) =>
+          ({
+            slotStartUtcMs: now + (fromHour + h) * HOUR_MS + q * FIFTEEN_MIN_MS,
+            totalInclVatDkkPerKwh: price,
+          }) as PriceSlot,
+      ),
+    );
+
+  test('ignores hours that have passed or are more than a day away', () => {
+    const prices = [0.1, 2, 1, 3, ...Array(21).fill(2), 9];
+    const extremes = findHourExtremes(slotsWith(prices, -1), now);
+    expect(extremes?.cheapest).toEqual({ hourUtcMs: now + HOUR_MS, price: 1 });
+    expect(extremes?.priciest).toEqual({ hourUtcMs: now + 2 * HOUR_MS, price: 3 });
+  });
+
+  test('is null without known prices ahead', () => {
+    expect(findHourExtremes(slotsWith([1], -2), now)).toBeNull();
   });
 });

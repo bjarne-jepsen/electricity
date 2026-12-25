@@ -1,6 +1,7 @@
-import type { Device, ShiftRecommendation } from './types';
+import type { Device, PriceSlot, ShiftRecommendation } from './types';
+import { evaluateShiftableDevice } from './convolution/scheduler';
 import { tierForPrice, type PriceTier } from './horizon';
-import { getCopenhagenParts } from './pricing/time';
+import { HOUR_MS, formatLocalTime, getCopenhagenParts } from './pricing/time';
 
 export interface PowerNow {
   watts: number;
@@ -36,6 +37,37 @@ export function canStartNow(rec: ShiftRecommendation): boolean {
 /** The start time to suggest: now, unless there is a real saving in waiting */
 export function suggestedStartMs(rec: ShiftRecommendation): number {
   return canStartNow(rec) ? rec.startOptions[0].startUtcMs : rec.cheapestWindowStartUtcMs;
+}
+
+export interface ShiftPlan {
+  /** Largest saving first */
+  planned: ShiftRecommendation[];
+  /** Names of devices without enough known prices for a full run */
+  unplannable: string[];
+}
+
+/** When to start each active device that can wait, within the next 24 hours */
+export function planShiftables(devices: Device[], slots: PriceSlot[], nowUtcMs: number): ShiftPlan {
+  const plan: ShiftPlan = { planned: [], unplannable: [] };
+  for (const device of devices) {
+    if (!device.enabled || device.category !== 'shiftable') continue;
+    const rec = evaluateShiftableDevice(device, slots, nowUtcMs, 24);
+    if (rec) plan.planned.push(rec);
+    else plan.unplannable.push(device.name);
+  }
+  plan.planned.sort((a, b) => b.potentialSavingDkk - a.potentialSavingDkk);
+  return plan;
+}
+
+/** "Start bare nu" or "Vent til 02:00". Says "i morgen" when the clock time alone could be misread. */
+export function describeStart(rec: ShiftRecommendation, nowUtcMs: number): string {
+  if (canStartNow(rec)) return 'Start bare nu';
+  const startMs = rec.cheapestWindowStartUtcMs;
+  const start = getCopenhagenParts(startMs);
+  const isTomorrow = start.localDate !== getCopenhagenParts(nowUtcMs).localDate;
+  // The coming night needs no "i morgen", but the night after it does
+  const isComingNight = start.hour < 6 && startMs - nowUtcMs < 18 * HOUR_MS;
+  return `Vent til ${isTomorrow && !isComingNight ? 'i morgen ' : ''}${formatLocalTime(startMs)}`;
 }
 
 export interface TilePriceTiers {

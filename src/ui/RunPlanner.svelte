@@ -148,7 +148,7 @@
   }
 </script>
 
-<article id="plan-{rec.deviceId}" class="card planner">
+<article class="card planner">
   <div class="flex items-start justify-between gap-3 px-4 pt-4">
     <div class="min-w-0">
       <h3 class="text-base font-semibold leading-snug tracking-tight">{rec.deviceName}</h3>
@@ -230,7 +230,6 @@
 <style>
   .planner {
     overflow: hidden;
-    scroll-margin-top: 1rem;
   }
 
   .track {
